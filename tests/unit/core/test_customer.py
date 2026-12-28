@@ -1,0 +1,76 @@
+from unit.core.examples import database, identity
+
+from dbaas.core import customer
+from dbaas.core.model import Manifest
+
+
+def boundaries() -> dict[str, Manifest]:
+    return {each["kind"]: each for each in customer.boundaries("shop")}
+
+
+def test_what_every_customer_gets() -> None:
+    parts = [*customer.boundaries("shop"), *customer.access_to_password(database())]
+    assert sorted(identity(each) for each in parts) == [
+        "networking.k8s.io/v1 NetworkPolicy shop/only-this-customer",
+        "rbac.authorization.k8s.io/v1 Role shop/carts-app",
+        "rbac.authorization.k8s.io/v1 Role shop/customer",
+        "rbac.authorization.k8s.io/v1 RoleBinding shop/carts-app",
+        "rbac.authorization.k8s.io/v1 RoleBinding shop/customer",
+        "v1 ResourceQuota shop/databases",
+        "v1 ServiceAccount shop/customer",
+    ]
+
+
+def test_only_the_customer_and_the_platform_reach_a_customers_pods() -> None:
+    policy = boundaries()["NetworkPolicy"]
+    assert policy["metadata"] == {"namespace": "shop", "name": "only-this-customer"}
+    assert policy["spec"] == {
+        "podSelector": {},
+        "policyTypes": ["Ingress"],
+        "ingress": [
+            {
+                "from": [
+                    {"podSelector": {}},
+                    {"namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": "dbaas-system"}}},
+                    {"namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": "cnpg-system"}}},
+                ]
+            }
+        ],
+    }
+
+
+def test_a_customer_cannot_order_without_end() -> None:
+    assert boundaries()["ResourceQuota"]["spec"] == {"hard": {"count/databases.dbaas.internal": "5"}}
+
+
+def test_a_customer_may_order_databases_and_nothing_else() -> None:
+    assert boundaries()["Role"]["rules"] == [
+        {
+            "apiGroups": ["dbaas.internal"],
+            "resources": ["databases"],
+            "verbs": ["get", "list", "watch", "create", "patch", "delete"],
+        }
+    ]
+    binding = boundaries()["RoleBinding"]
+    assert binding["roleRef"] == {"apiGroup": "rbac.authorization.k8s.io", "kind": "Role", "name": "customer"}
+    assert binding["subjects"] == [{"kind": "ServiceAccount", "namespace": "shop", "name": "customer"}]
+    assert boundaries()["ServiceAccount"]["automountServiceAccountToken"] is False
+
+
+def test_of_all_secrets_a_customer_reads_only_their_own_password() -> None:
+    role, binding = customer.access_to_password(database())
+    assert role["rules"] == [
+        {"apiGroups": [""], "resources": ["secrets"], "resourceNames": ["carts-app"], "verbs": ["get"]}
+    ]
+    assert role["metadata"]["name"] == binding["metadata"]["name"] == "carts-app"
+    assert (role["apiVersion"], role["kind"], binding["kind"]) == (
+        "rbac.authorization.k8s.io/v1",
+        "Role",
+        "RoleBinding",
+    )
+    assert binding["roleRef"]["name"] == "carts-app"
+    assert binding["subjects"] == [{"kind": "ServiceAccount", "namespace": "shop", "name": "customer"}]
+
+
+def test_a_customers_pods_run_without_special_rights() -> None:
+    assert customer.NAMESPACE_LABELS == {"pod-security.kubernetes.io/enforce": "restricted"}
