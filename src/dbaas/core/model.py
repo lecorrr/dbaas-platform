@@ -1,0 +1,169 @@
+"""What a customer can order, and what the platform sees of it."""
+
+from collections.abc import Mapping
+from dataclasses import dataclass
+from datetime import datetime
+from enum import StrEnum
+from typing import Any
+
+# An object the way the Kubernetes API takes and returns it.
+type Manifest = dict[str, Any]
+
+GROUP = "dbaas.internal"
+API_VERSION = f"{GROUP}/v1alpha1"
+CUSTOMER_LABEL = f"{GROUP}/customer"
+DATABASE_LABEL = f"{GROUP}/database"
+ROLE_LABEL = f"{GROUP}/role"
+# CloudNativePG marks its primary with a label of its own.
+POSTGRES_ROLE_LABEL = "cnpg.io/instanceRole"
+
+
+class InvalidDatabaseError(Exception):
+    """An order that this version of the platform cannot carry out."""
+
+
+class Engine(StrEnum):
+    POSTGRESQL = "postgresql"
+    REDIS = "redis"
+
+
+@dataclass(frozen=True)
+class Plan:
+    """What each server of a database gets. All of it is reserved, so that neighbours cannot take it away."""
+
+    name: str
+    memory_mib: int
+    cpu_millis: int
+    disk_gib: int
+
+
+PLANS = {plan.name: plan for plan in (Plan("small", 256, 500, 1), Plan("medium", 512, 1000, 4))}
+
+IMAGES = {
+    (Engine.POSTGRESQL, "17"): "ghcr.io/cloudnative-pg/postgresql:17.12-minimal-trixie",
+    (Engine.POSTGRESQL, "18"): "ghcr.io/cloudnative-pg/postgresql:18.7-minimal-trixie",
+    (Engine.REDIS, "8"): "redis:8.12.2-alpine",
+}
+
+
+def newest_version(engine: Engine) -> str:
+    return max((version for each, version in IMAGES if each is engine), key=int)
+
+
+@dataclass(frozen=True)
+class Database:
+    customer: str
+    name: str
+    uid: str
+    generation: int
+    engine: Engine
+    version: str
+    plan: Plan
+    highly_available: bool
+
+    @property
+    def servers(self) -> int:
+        return 3 if self.highly_available else 1
+
+    @property
+    def confirming_servers(self) -> int:
+        """How many servers have a write before the customer is told that it is safe."""
+        return 2 if self.highly_available else 1
+
+    @property
+    def image(self) -> str:
+        return IMAGES[self.engine, self.version]
+
+    @property
+    def address(self) -> str:
+        """Always leads to the primary."""
+        return f"{self.name}-rw.{self.customer}.svc"
+
+    @property
+    def secret(self) -> str:
+        """The name of the Secret with the customer's user and password."""
+        return f"{self.name}-app"
+
+
+def parse_database(manifest: Mapping[str, Any]) -> Database:
+    """The CRD refuses wrong orders. What still fails here was ordered from a newer version of the platform."""
+    metadata, spec = manifest["metadata"], manifest["spec"]
+    try:
+        engine, version, plan = Engine(spec["engine"]), spec["version"], PLANS[spec["plan"]]
+        IMAGES[engine, version]
+    except (KeyError, ValueError) as error:
+        raise InvalidDatabaseError(f"this version of the platform does not know {error}") from error
+    return Database(
+        customer=metadata["namespace"],
+        name=metadata["name"],
+        uid=metadata["uid"],
+        generation=metadata["generation"],
+        engine=engine,
+        version=version,
+        plan=plan,
+        highly_available=spec["highlyAvailable"],
+    )
+
+
+class Role(StrEnum):
+    PRIMARY = "primary"
+    REPLICA = "replica"
+
+
+@dataclass(frozen=True)
+class Unscheduled:
+    """Kubernetes finds no place for a pod."""
+
+    reason: str
+    since: datetime
+
+
+@dataclass(frozen=True)
+class Pod:
+    """One server of a database, or rather its processes."""
+
+    name: str
+    role: Role | None
+    ready: bool
+    unscheduled: Unscheduled | None = None
+    # Changes with every change of the pod, so that a decision about an older state can be refused.
+    resource_version: str = ""
+
+
+def parse_pod(manifest: Mapping[str, Any]) -> Pod:
+    metadata, labels = manifest["metadata"], manifest["metadata"]["labels"]
+    conditions = {each["type"]: each for each in manifest.get("status", {}).get("conditions", [])}
+    role = labels.get(ROLE_LABEL) or labels.get(POSTGRES_ROLE_LABEL)
+    unscheduled = conditions.get("PodScheduled", {})
+    return Pod(
+        name=metadata["name"],
+        role=Role(role) if role else None,
+        ready=conditions.get("Ready", {}).get("status") == "True" and "deletionTimestamp" not in metadata,
+        unscheduled=Unscheduled(unscheduled["message"], datetime.fromisoformat(unscheduled["lastTransitionTime"]))
+        if unscheduled.get("status") == "False"
+        else None,
+        resource_version=metadata["resourceVersion"],
+    )
+
+
+def part_of(database: Database, api_version: str, kind: str, name: str) -> Manifest:
+    """The beginning of an object that belongs to a database and is deleted together with it."""
+    return {
+        "apiVersion": api_version,
+        "kind": kind,
+        "metadata": {
+            "namespace": database.customer,
+            "name": name,
+            "labels": {DATABASE_LABEL: database.name},
+            "ownerReferences": [
+                {
+                    "apiVersion": API_VERSION,
+                    "kind": "Database",
+                    "name": database.name,
+                    "uid": database.uid,
+                    "controller": True,
+                    "blockOwnerDeletion": True,
+                }
+            ],
+        },
+    }

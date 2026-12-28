@@ -1,0 +1,35 @@
+from datetime import UTC, datetime, timedelta
+from typing import Any
+
+from dbaas.core.model import PLANS, Database, Engine, Manifest, Pod, Role, Unscheduled
+
+NOON = datetime(2026, 12, 1, 12, tzinfo=UTC)
+
+
+def identity(manifest: Manifest) -> str:
+    """What Kubernetes finds an object by."""
+    metadata = manifest["metadata"]
+    return f"{manifest['apiVersion']} {manifest['kind']} {metadata['namespace']}/{metadata['name']}"
+
+
+def database(**changes: Any) -> Database:
+    fields: dict[str, Any] = {
+        "customer": "shop",
+        "name": "carts",
+        "uid": "uid-1",
+        "generation": 3,
+        "engine": Engine.REDIS,
+        "version": "8",
+        "plan": PLANS["small"],
+        "highly_available": True,
+    }
+    return Database(**fields | changes)
+
+
+def pod(name: str, role: Role | None = Role.REPLICA, *, ready: bool = True, homeless_for_s: int | None = None) -> Pod:
+    unscheduled = None
+    if homeless_for_s is not None:
+        unscheduled = Unscheduled(
+            "0/3 nodes are available: 3 Insufficient memory", NOON - timedelta(seconds=homeless_for_s)
+        )
+    return Pod(name=name, role=role, ready=ready, unscheduled=unscheduled)

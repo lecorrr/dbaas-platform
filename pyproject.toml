@@ -1,0 +1,86 @@
+[project]
+name = "dbaas-platform"
+version = "0.1.0"
+description = "PostgreSQL and Redis as a service on Kubernetes: a customer orders a database, and it survives the loss of a server"
+readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
+requires-python = ">=3.13"
+# What the operator and the command line need. The lab's own needs are in the group "lab".
+dependencies = [
+    "httpx>=0.28",
+    "pyyaml>=6.0",
+]
+
+[project.scripts]
+dbaas = "dbaas.cli:main"
+dbaas-operator = "dbaas.operator:main"
+dbaas-lab = "dbaas_lab.cli:main"
+
+[dependency-groups]
+lab = ["psycopg[binary]>=3.2", "redis>=6.0"]
+dev = [
+    "hypothesis>=6.130",
+    "mutmut>=3.3",
+    "mypy>=1.16",
+    "pytest>=8.4",
+    "ruff>=0.12",
+    "shellcheck-py>=0.10",
+    "types-pyyaml>=6.0",
+]
+
+[build-system]
+requires = ["uv_build>=0.9,<1.0"]
+build-backend = "uv_build"
+
+[tool.uv]
+default-groups = ["lab", "dev"]
+# A poisoned release is usually found and withdrawn within days.
+exclude-newer = "7 days"
+
+[tool.uv.build-backend]
+module-name = ["dbaas", "dbaas_lab"]
+
+[tool.ruff]
+line-length = 120
+target-version = "py313"
+
+[tool.ruff.lint]
+select = [
+    "E", "F", "W", "I", "B", "UP", "SIM", "RUF", "C90", "PL", "PT", "RET", "BLE", "S", "ASYNC", "DTZ", "PTH", "T20",
+    "PERF", "FBT",
+]
+ignore = ["PLR2004", "PLC0415"]
+
+[tool.ruff.lint.mccabe]
+max-complexity = 10
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["S101", "S105", "S106", "S603", "PLR0913", "FBT"]
+"tests/mutants.py" = ["T20"]
+"**/cli.py" = ["T20"]
+# The lab drives docker, always with arguments written in this repository.
+"src/dbaas_lab/**" = ["S603", "S607", "T20"]
+
+[tool.mypy]
+strict = true
+files = ["src", "tests"]
+mypy_path = "src:tests"
+explicit_package_bases = true
+
+[tool.pytest.ini_options]
+addopts = ["--import-mode=importlib", "--strict-markers", "--strict-config", "-ra"]
+testpaths = ["tests/unit"]
+pythonpath = ["src", "tests"]
+filterwarnings = ["error"]
+
+[tool.coverage.run]
+branch = true
+source = ["dbaas"]
+
+[tool.mutmut]
+source_paths = ["src/"]
+only_mutate = ["src/dbaas/core/*"]
+also_copy = ["deploy"]
+pytest_add_cli_args_test_selection = ["tests/unit/core"]
+mutate_only_covered_lines = true

@@ -1,0 +1,14 @@
+.lab/
+.venv/
+.mypy_cache/
+.pytest_cache/
+.ruff_cache/
+.hypothesis/
+.coverage
+__pycache__/
+mutants/
+dist/
+# What is special about one computer: Docker Compose reads it beside compose.yaml.
+compose.override.yaml
+# Downloaded by "make up", which checks the hash.
+deploy/cloudnative-pg/cnpg-*.yaml

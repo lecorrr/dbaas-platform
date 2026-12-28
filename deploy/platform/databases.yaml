@@ -1,0 +1,131 @@
+# The order form. Kubernetes itself refuses an order that breaks a rule here, whoever sends it and with whatever tool.
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  name: databases.dbaas.internal
+spec:
+  group: dbaas.internal
+  scope: Namespaced
+  names: {kind: Database, plural: databases, singular: database}
+  versions:
+    - name: v1alpha1
+      served: true
+      storage: true
+      subresources: {status: {}}
+      additionalPrinterColumns:
+        - {name: Engine, type: string, jsonPath: .spec.engine}
+        - {name: Version, type: string, jsonPath: .spec.version}
+        - {name: Plan, type: string, jsonPath: .spec.plan}
+        - {name: Phase, type: string, jsonPath: .status.phase}
+        - {name: Message, type: string, jsonPath: .status.message}
+        - {name: Primary, type: string, jsonPath: .status.primary}
+        - {name: Age, type: date, jsonPath: .metadata.creationTimestamp}
+      schema:
+        openAPIV3Schema:
+          type: object
+          required: [spec]
+          x-kubernetes-validations:
+            # Names of pods, services and secrets begin with it, and a label may not be longer than 63 characters.
+            - rule: self.metadata.name.size() <= 40 && self.metadata.name.matches('^[a-z]([-a-z0-9]*[a-z0-9])?$')
+              message: a name has up to 40 lower-case letters, digits and dashes, and begins with a letter
+          properties:
+            spec:
+              type: object
+              required: [engine, version]
+              x-kubernetes-validations:
+                - rule: "self.engine == 'postgresql' ? self.version in ['17', '18'] : self.version in ['8']"
+                  message: "versions on offer: postgresql 17 and 18, redis 8"
+                - rule: >-
+                    self.engine == oldSelf.engine && self.version == oldSelf.version && self.plan == oldSelf.plan
+                    && self.highlyAvailable == oldSelf.highlyAvailable
+                  message: only deletionProtection can be changed; upgrades and scaling are not on offer yet
+              properties:
+                engine: {type: string, enum: [postgresql, redis]}
+                version: {type: string}
+                plan: {type: string, enum: [small, medium], default: small}
+                highlyAvailable:
+                  description: Three servers, of which any one can be lost. Otherwise a single one.
+                  type: boolean
+                  default: true
+                deletionProtection:
+                  description: As long as this is true, the database cannot be deleted.
+                  type: boolean
+                  default: true
+            status:
+              type: object
+              properties:
+                observedGeneration: {type: integer, format: int64}
+                phase: {type: string, enum: [Creating, Ready, Degraded, Unavailable]}
+                message: {type: string}
+                primary: {type: string}
+                address: {type: string}
+                secret: {type: string}
+                conditions:
+                  type: array
+                  x-kubernetes-list-type: map
+                  x-kubernetes-list-map-keys: [type]
+                  items:
+                    type: object
+                    required: [type, status, lastTransitionTime, reason, message]
+                    properties:
+                      type: {type: string}
+                      status: {type: string, enum: ["True", "False", Unknown]}
+                      lastTransitionTime: {type: string, format: date-time}
+                      reason: {type: string}
+                      message: {type: string}
+---
+# The operator looks after customers' namespaces only. Anywhere else an order would wait for ever.
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata: {name: customers-only.dbaas.internal}
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - {apiGroups: [dbaas.internal], apiVersions: ["*"], operations: [CREATE], resources: [databases]}
+  validations:
+    - expression: "'dbaas.internal/customer' in namespaceObject.metadata.?labels.orValue({})"
+      message: "this namespace does not belong to a customer: it has no label dbaas.internal/customer"
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata: {name: customers-only.dbaas.internal}
+spec:
+  policyName: customers-only.dbaas.internal
+  validationActions: [Deny]
+---
+# A slip of the finger does not delete a database. Neither does deleting the namespace it is in, which would take away its
+# servers first and only then ask about the database.
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata: {name: deletion-protection.dbaas.internal}
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - {apiGroups: [dbaas.internal], apiVersions: ["*"], operations: [DELETE], resources: [databases]}
+      - {apiGroups: [""], apiVersions: [v1], operations: [DELETE], resources: [namespaces]}
+  matchConditions:
+    - name: databases-and-customers
+      expression: >-
+        request.resource.resource == 'databases'
+        || (has(oldObject.metadata.labels) && 'dbaas.internal/customer' in oldObject.metadata.labels)
+  validations:
+    - expression: request.resource.resource != 'databases' || !oldObject.spec.deletionProtection
+      messageExpression: "'database ' + oldObject.metadata.name + ' is protected: set deletionProtection to false first'"
+    # This way the name stays taken until all parts are gone. Otherwise the next database of that name could get some of
+    # them, with the data and the password of the old one. When a whole namespace goes, no next one can come.
+    - expression: >-
+        request.resource.resource != 'databases'
+        || request.options.?propagationPolicy.orValue('') == 'Foreground'
+        || request.userInfo.username == 'system:serviceaccount:kube-system:namespace-controller'
+      message: "a database goes together with all its parts: use --cascade=foreground"
+    - expression: request.resource.resource != 'namespaces'
+      message: "this namespace belongs to a customer: remove the label dbaas.internal/customer first"
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata: {name: deletion-protection.dbaas.internal}
+spec:
+  policyName: deletion-protection.dbaas.internal
+  validationActions: [Deny]

@@ -1,0 +1,131 @@
+from datetime import UTC, datetime
+from typing import Any
+
+import pytest
+from unit.core.examples import database
+
+from dbaas.core.model import (
+    IMAGES,
+    PLANS,
+    Engine,
+    InvalidDatabaseError,
+    Manifest,
+    Role,
+    Unscheduled,
+    newest_version,
+    parse_database,
+    parse_pod,
+    part_of,
+)
+
+
+def order(**spec: Any) -> Manifest:
+    return {
+        "metadata": {"namespace": "shop", "name": "carts", "uid": "uid-1", "generation": 3},
+        "spec": {"engine": "redis", "version": "8", "plan": "small", "highlyAvailable": True} | spec,
+    }
+
+
+def test_an_order_is_read_as_it_was_written() -> None:
+    assert parse_database(order()) == database()
+    assert parse_database(order(plan="medium", highlyAvailable=False)) == database(
+        plan=PLANS["medium"], highly_available=False
+    )
+
+
+@pytest.mark.parametrize(
+    ("spec", "unknown"),
+    [({"engine": "mysql"}, "mysql"), ({"version": "18"}, "18"), ({"plan": "huge"}, "huge")],
+)
+def test_an_order_from_a_newer_platform_is_refused_by_name(spec: Manifest, unknown: str) -> None:
+    with pytest.raises(InvalidDatabaseError, match=f"this version of the platform does not know .*{unknown}"):
+        parse_database(order(**spec))
+
+
+def test_three_servers_of_which_two_confirm_or_a_single_one() -> None:
+    assert (database().servers, database().confirming_servers) == (3, 2)
+    single = database(highly_available=False)
+    assert (single.servers, single.confirming_servers) == (1, 1)
+
+
+def test_a_customer_finds_address_and_password_by_the_name_of_the_database() -> None:
+    assert database().address == "carts-rw.shop.svc"
+    assert database().secret == "carts-app"
+
+
+def test_every_database_runs_an_image_with_an_exact_version() -> None:
+    assert database().image == "redis:8.12.2-alpine"
+    for (_, version), image in IMAGES.items():
+        assert image.partition(":")[2].startswith(f"{version}.")
+
+
+def test_without_a_version_a_customer_gets_the_newest(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setitem(IMAGES, (Engine.POSTGRESQL, "9"), "older, although the digit is larger")
+    assert newest_version(Engine.POSTGRESQL) == "18"
+    assert newest_version(Engine.REDIS) == "8"
+
+
+def pod_manifest(**changes: Any) -> Manifest:
+    metadata = {"name": "carts-0", "resourceVersion": "42", "labels": {"dbaas.internal/role": "primary"}}
+    return {"metadata": metadata, "status": {"conditions": [{"type": "Ready", "status": "True"}]}} | changes
+
+
+def test_a_pod_says_its_role_in_our_label_or_in_cloudnativepgs() -> None:
+    ours = parse_pod(pod_manifest())
+    assert (ours.name, ours.role, ours.ready, ours.unscheduled, ours.resource_version) == (
+        "carts-0",
+        Role.PRIMARY,
+        True,
+        None,
+        "42",
+    )
+    labels = {"cnpg.io/instanceRole": "replica"}
+    theirs = parse_pod(pod_manifest(metadata={"name": "orders-2", "resourceVersion": "1", "labels": labels}))
+    assert theirs.role is Role.REPLICA
+    nobodys = parse_pod(pod_manifest(metadata={"name": "orders-1-initdb", "resourceVersion": "1", "labels": {}}))
+    assert nobodys.role is None
+
+
+def test_a_pod_that_is_going_away_is_not_ready() -> None:
+    metadata = pod_manifest()["metadata"] | {"deletionTimestamp": "2026-12-01T12:00:00Z"}
+    assert not parse_pod(pod_manifest(metadata=metadata)).ready
+    assert not parse_pod(pod_manifest(status={})).ready
+    assert not parse_pod({"metadata": pod_manifest()["metadata"]}).ready
+    assert not parse_pod(pod_manifest(status={"conditions": [{"type": "Ready", "status": "False"}]})).ready
+
+
+def test_a_pod_without_a_place_says_why_and_since_when() -> None:
+    condition = {
+        "type": "PodScheduled",
+        "status": "False",
+        "message": "0/3 nodes are available",
+        "lastTransitionTime": "2026-12-01T12:00:00Z",
+    }
+    since = datetime(2026, 12, 1, 12, tzinfo=UTC)
+    assert parse_pod(pod_manifest(status={"conditions": [condition]})).unscheduled == Unscheduled(
+        "0/3 nodes are available", since
+    )
+    placed = condition | {"status": "True"}
+    assert parse_pod(pod_manifest(status={"conditions": [placed]})).unscheduled is None
+
+
+def test_every_part_of_a_database_goes_away_with_it() -> None:
+    assert part_of(database(), "v1", "Service", "carts-rw") == {
+        "apiVersion": "v1",
+        "kind": "Service",
+        "metadata": {
+            "namespace": "shop",
+            "name": "carts-rw",
+            "labels": {"dbaas.internal/database": "carts"},
+            "ownerReferences": [
+                {
+                    "apiVersion": "dbaas.internal/v1alpha1",
+                    "kind": "Database",
+                    "name": "carts",
+                    "uid": "uid-1",
+                    "controller": True,
+                    "blockOwnerDeletion": True,
+                }
+            ],
+        },
+    }
