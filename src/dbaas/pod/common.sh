@@ -1,0 +1,34 @@
+# shellcheck shell=sh disable=SC2034
+# Shared by the scripts beside it. SERVER is this one, such as carts-0, and SERVERS has the addresses of all, in order.
+database=${SERVER%-*}
+me=$(echo "$SERVERS" | cut -d " " -f $((${SERVER##*-} + 1)))
+majority=$(($(echo "$SERVERS" | wc -w) / 2 + 1))
+REDISCLI_AUTH=$(cat /secrets/platform)
+export REDISCLI_AUTH
+# The first process of a container ignores this signal unless it says otherwise, and is killed half a minute later.
+trap 'exit 0' TERM
+
+# ask <address> <port> <command...>. A dead server does not answer at all, so the wait has an end.
+ask() {
+  address=$1
+  port=$2
+  shift 2
+  timeout 2 redis-cli --user platform -h "$address" -p "$port" "$@" 2>/dev/null | tr -d '\r'
+}
+
+# What the sentinels take for the primary, one line for each that answers.
+votes() {
+  for server in $SERVERS; do
+    ask "$server" 26379 sentinel get-master-addr-by-name "$database" | head -n 1 &
+  done
+  wait
+}
+
+# Says why the server is waiting, once for each reason.
+waiting() {
+  if [ "$1" != "${reason:-}" ]; then
+    echo "waiting: $1"
+  fi
+  reason=$1
+  sleep 1
+}

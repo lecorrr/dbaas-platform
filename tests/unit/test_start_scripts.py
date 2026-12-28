@@ -1,0 +1,213 @@
+"""The scripts that start Redis and Sentinel, run by a real shell. The programs that they call are stand-ins."""
+
+import os
+import subprocess
+from dataclasses import dataclass, field
+from importlib.resources import files
+from pathlib import Path
+
+import pytest
+
+ADDRESSES = ("10.0.0.1", "10.0.0.2", "10.0.0.3")
+FIRST, SECOND, THIRD = ADDRESSES
+
+PRIMARY = "role:master\r\n"
+IN_SYNC = "role:slave\r\nmaster_link_status:up\r\n"
+LOST_ITS_PRIMARY = "role:slave\r\nmaster_link_status:down\r\nmaster_link_down_since_seconds:4\r\n"
+RESTARTED_WITHOUT_PRIMARY = "role:slave\r\nmaster_link_status:down\r\nmaster_link_down_since_seconds:-1\r\n"
+
+# Answers from a folder. An address without a file there is a dead server.
+REDIS_CLI = """#!/bin/sh
+while [ "$1" != -h ]; do shift; done
+file="$ANSWERS/$2-$4-$5"
+[ -e "$file" ] && cat "$file"
+"""
+# A script that waits would wait for ever. The first sleep ends it, the way Kubernetes would.
+SLEEP = """#!/bin/sh
+kill -TERM $PPID
+"""
+SHOW_CONFIG = """#!/bin/sh
+echo "== started with"
+cat "$1"
+"""
+
+
+@dataclass
+class Server:
+    """One server of a Redis database, on a disk of its own."""
+
+    root: Path
+    name: str = "carts-0"
+    addresses: tuple[str, ...] = ADDRESSES
+    sentinels: dict[str, str] = field(default_factory=dict)
+    redis: dict[str, str] = field(default_factory=dict)
+    initialised: bool = True
+    has_data: bool = True
+    # What Sentinel wrote down before it was stopped.
+    remembered: str = ""
+
+    def run(self, script: str) -> str:
+        for folder in ("platform", "secrets", "data", "run/redis", "bin", "answers"):
+            (self.root / folder).mkdir(parents=True)
+        for each in files("dbaas").joinpath("pod").iterdir():
+            (self.root / "platform" / each.name).write_text(self._moved(each.read_text()))
+        (self.root / "platform" / "redis.conf").write_text("appendonly yes\n")
+        (self.root / "secrets" / "platform").write_text("of-the-platform")
+        (self.root / "secrets" / "customer").write_text("of-the-customer")
+        if self.initialised:
+            (self.root / "platform" / "initialised").touch()
+        if self.has_data:
+            (self.root / "data" / "appendonlydir").mkdir()
+        if self.remembered:
+            (self.root / "data" / "sentinel.conf").write_text(self.remembered)
+        for address, primary in self.sentinels.items():
+            (self.root / "answers" / f"{address}-26379-sentinel").write_text(f"{primary}\r\n6379\r\n")
+        for address, info in self.redis.items():
+            (self.root / "answers" / f"{address}-6379-info").write_text(info)
+            (self.root / "answers" / f"{address}-6379-ping").write_text("PONG\r\n")
+        programs = {"redis-cli": REDIS_CLI, "sleep": SLEEP, "redis-server": SHOW_CONFIG, "redis-sentinel": SHOW_CONFIG}
+        for name, text in programs.items():
+            program = self.root / "bin" / name
+            program.write_text(text)
+            program.chmod(0o755)
+        environment = {
+            "PATH": f"{self.root / 'bin'}:{os.environ['PATH']}",
+            "ANSWERS": str(self.root / "answers"),
+            "SERVER": self.name,
+            "SERVERS": " ".join(self.addresses),
+        }
+        command = ["/bin/sh", str(self.root / "platform" / script)]
+        result = subprocess.run(command, env=environment, capture_output=True, text=True, timeout=20, check=False)
+        self.code = result.returncode
+        return result.stdout
+
+    def _moved(self, script: str) -> str:
+        for folder in ("/platform/", "/secrets/", "/data/", "/run/redis/"):
+            script = script.replace(folder, f"{self.root}{folder}")
+        return script
+
+
+@pytest.fixture
+def server(tmp_path: Path) -> Server:
+    return Server(tmp_path)
+
+
+def all_name(primary: str) -> dict[str, str]:
+    return dict.fromkeys(ADDRESSES, primary)
+
+
+def test_a_new_database_starts_with_its_first_server_as_the_primary(server: Server) -> None:
+    server.sentinels, server.initialised, server.has_data = all_name(FIRST), False, False
+    config = server.run("redis.sh")
+    assert "== started with\nappendonly yes\n" in config
+    assert "replicaof" not in config
+    assert f"replica-announce-ip {FIRST}\n" in config
+
+
+def test_every_other_server_starts_as_a_replica_that_sentinel_may_not_choose_yet(server: Server) -> None:
+    server.name, server.sentinels = "carts-1", all_name(FIRST)
+    config = server.run("redis.sh")
+    assert f"replicaof {FIRST} 6379\nreplica-priority 0\n" in config
+    assert f"replica-announce-ip {SECOND}\n" in config
+
+
+@pytest.mark.parametrize("sentinels", [{}, {FIRST: FIRST}, {FIRST: FIRST, SECOND: SECOND}, {FIRST: "ERR unknown"}])
+def test_without_a_majority_of_sentinels_nobody_starts(server: Server, sentinels: dict[str, str]) -> None:
+    server.sentinels = sentinels
+    assert server.run("redis.sh") == "waiting: fewer than 2 sentinels agree on a primary\n"
+    assert server.code == 0
+
+
+def test_two_sentinels_are_enough(server: Server) -> None:
+    server.sentinels = {SECOND: SECOND, THIRD: SECOND}
+    assert f"replicaof {SECOND} 6379" in server.run("redis.sh")
+
+
+def test_an_empty_disk_never_becomes_the_primary_of_a_database_that_was_in_use(server: Server) -> None:
+    server.sentinels, server.has_data = all_name(FIRST), False
+    assert server.run("redis.sh") == "waiting: not the primary, because this disk is empty and the database is not\n"
+
+
+@pytest.mark.parametrize("other", [PRIMARY, IN_SYNC, LOST_ITS_PRIMARY])
+def test_a_primary_that_crashed_gives_way_to_a_server_that_may_know_more(server: Server, other: str) -> None:
+    server.sentinels, server.redis = all_name(FIRST), {THIRD: other}
+    expected = "waiting: not the primary, because another server may have writes that this disk misses\n"
+    assert server.run("redis.sh") == expected
+
+
+@pytest.mark.parametrize("others", [{}, {SECOND: RESTARTED_WITHOUT_PRIMARY, THIRD: RESTARTED_WITHOUT_PRIMARY}])
+def test_after_a_power_cut_the_old_primary_goes_on_with_its_data(server: Server, others: dict[str, str]) -> None:
+    server.sentinels, server.redis = all_name(FIRST), others
+    config = server.run("redis.sh")
+    assert "== started with" in config
+    assert "replicaof" not in config
+
+
+def test_a_single_server_asks_nobody(server: Server) -> None:
+    server.addresses = (FIRST,)
+    assert "== started with" in server.run("redis.sh")
+
+
+def test_a_single_server_does_not_start_empty_after_it_was_in_use(server: Server) -> None:
+    server.addresses, server.has_data = (FIRST,), False
+    assert "this disk is empty and the database is not" in server.run("redis.sh")
+
+
+def test_customers_may_do_everything_but_run_the_server(server: Server) -> None:
+    server.sentinels = all_name(FIRST)
+    config = server.run("redis.sh")
+    assert "user customer on >of-the-customer ~* &* +@all -@admin -migrate\n" in config
+    assert "user platform on >of-the-platform ~* &* +@all\n" in config
+    assert "masteruser platform\nmasterauth of-the-platform\n" in config
+
+
+def test_the_first_sentinels_watch_the_first_server(server: Server) -> None:
+    server.name, server.initialised = "carts-2", False
+    config = server.run("sentinel.sh")
+    assert f"sentinel monitor carts {FIRST} 6379 2\n" in config
+    assert f"sentinel announce-ip {THIRD}\n" in config
+
+
+def test_a_sentinel_with_a_new_disk_learns_from_the_others(server: Server) -> None:
+    server.sentinels = {THIRD: SECOND}
+    assert f"sentinel monitor carts {SECOND} 6379 2\n" in server.run("sentinel.sh")
+
+
+def test_a_sentinel_with_a_new_disk_does_not_guess(server: Server) -> None:
+    assert server.run("sentinel.sh") == "waiting: no other sentinel says who the primary is\n"
+
+
+def test_a_sentinel_keeps_its_id_after_it_has_lost_its_disk(tmp_path: Path) -> None:
+    before, after = Server(tmp_path / "before", initialised=False), Server(tmp_path / "after", initialised=False)
+    another = Server(tmp_path / "another", name="carts-1", initialised=False)
+    ids = [
+        [line for line in each.run("sentinel.sh").splitlines() if line.startswith("sentinel myid ")]
+        for each in (before, after, another)
+    ]
+    assert ids[0] == ids[1] != ids[2]
+
+
+def test_a_sentinel_goes_on_with_what_it_remembers(server: Server) -> None:
+    server.remembered, server.sentinels = "sentinel monitor carts 10.0.0.9 6379 2\n", all_name(FIRST)
+    assert server.run("sentinel.sh") == f"== started with\n{server.remembered}"
+
+
+@pytest.mark.parametrize(
+    ("info", "ready"),
+    [
+        (PRIMARY, True),
+        (IN_SYNC, True),
+        (LOST_ITS_PRIMARY, True),
+        (LOST_ITS_PRIMARY.replace(":4", ":61"), False),
+        (RESTARTED_WITHOUT_PRIMARY, False),
+    ],
+)
+def test_customers_read_only_from_a_server_that_is_up_to_date(server: Server, info: str, *, ready: bool) -> None:
+    server.redis = {"127.0.0.1": info}
+    server.run("ready.sh")
+    assert (server.code == 0) is ready
+
+
+def test_a_server_that_is_still_loading_is_not_ready(server: Server) -> None:
+    server.run("ready.sh")
+    assert server.code != 0
