@@ -1,0 +1,112 @@
+from collections import Counter
+from typing import Any
+
+import pytest
+from hypothesis import given
+from hypothesis import strategies as st
+from unit.core.examples import NOON, database, pod
+
+from dbaas.core.model import Pod, Role
+from dbaas.core.state import Phase, judge, majority, role_changes, was_created
+
+PRIMARY = pod("carts-0", Role.PRIMARY)
+REPLICAS = [pod("carts-1"), pod("carts-2")]
+
+
+@given(st.lists(st.one_of(st.none(), st.sampled_from("abc")), max_size=7))
+def test_a_majority_is_more_than_half_of_all_voters_present_or_not(votes: list[str | None]) -> None:
+    winner = majority(votes)
+    counts = Counter(vote for vote in votes if vote is not None)
+    if winner is None:
+        assert all(count * 2 <= len(votes) for count in counts.values())
+    else:
+        assert counts[winner] * 2 > len(votes)
+
+
+def test_the_old_primary_steps_back_before_the_new_one_steps_up() -> None:
+    changes = role_changes([REPLICAS[0], PRIMARY, REPLICAS[1]], "carts-1")
+    assert changes == [(PRIMARY, Role.REPLICA), (REPLICAS[0], Role.PRIMARY)]
+
+
+def test_nothing_changes_when_the_primary_stays() -> None:
+    assert role_changes([PRIMARY, *REPLICAS], "carts-0") == []
+
+
+def test_a_pod_without_a_role_gets_one() -> None:
+    new = pod("carts-0", None)
+    assert role_changes([new], "carts-0") == [(new, Role.PRIMARY)]
+
+
+@pytest.mark.parametrize(
+    ("status", "created"), [({}, False), ({"phase": "Creating"}, False), ({"phase": "Ready"}, True)]
+)
+def test_a_database_is_created_once_it_has_worked(status: dict[str, str], created: bool) -> None:
+    assert was_created(status) is created
+
+
+@pytest.mark.parametrize(
+    ("pods", "before", "phase", "message"),
+    [
+        ([], {}, Phase.CREATING, "0 of 3 servers ready"),
+        ([PRIMARY, REPLICAS[0]], {}, Phase.CREATING, "2 of 3 servers ready"),
+        ([PRIMARY, *REPLICAS], {}, Phase.READY, "3 of 3 servers ready"),
+        ([PRIMARY, REPLICAS[0]], {"phase": "Ready"}, Phase.DEGRADED, "2 of 3 servers ready"),
+        # The primary alone does not confirm writes.
+        ([PRIMARY], {"phase": "Degraded"}, Phase.UNAVAILABLE, "1 of 3 servers ready"),
+        (REPLICAS, {"phase": "Ready"}, Phase.UNAVAILABLE, "2 of 3 servers ready; no primary"),
+        ([], {"phase": "Unavailable"}, Phase.UNAVAILABLE, "0 of 3 servers ready"),
+        ([PRIMARY, *REPLICAS], {"phase": "Unavailable"}, Phase.READY, "3 of 3 servers ready"),
+    ],
+)
+def test_phases(pods: list[Pod], before: dict[str, str], phase: Phase, message: str) -> None:
+    status = judge(database(), pods, before, NOON)
+    assert (status["phase"], status["message"]) == (phase, message)
+
+
+def test_a_single_server_is_enough_for_a_database_that_has_only_one() -> None:
+    assert judge(database(highly_available=False), [PRIMARY], {}, NOON)["phase"] == Phase.READY
+
+
+def test_a_helper_that_belongs_to_the_database_is_not_one_of_its_servers() -> None:
+    helper = pod("carts-0-join", None)
+    assert judge(database(), [PRIMARY, REPLICAS[0], helper], {}, NOON)["message"] == "2 of 3 servers ready"
+
+
+def test_the_status_says_where_the_database_is_and_which_order_it_answers() -> None:
+    status = judge(database(), [PRIMARY, *REPLICAS], {}, NOON)
+    assert status["primary"] == "carts-0"
+    assert (status["address"], status["secret"]) == ("carts-rw.shop.svc", "carts-app")
+    assert status["observedGeneration"] == 3
+    assert "primary" not in judge(database(), REPLICAS, {}, NOON)
+
+
+def test_a_database_that_finds_no_room_says_so_but_not_at_once() -> None:
+    def message(homeless_for_s: int) -> str:
+        homeless = [pod(name, ready=False, homeless_for_s=homeless_for_s) for name in ("carts-1", "carts-2")]
+        return str(judge(database(), [PRIMARY, *homeless], {}, NOON)["message"])
+
+    assert message(10) == "1 of 3 servers ready"
+    reason = "0/3 nodes are available: 3 Insufficient memory"
+    assert message(11) == f"1 of 3 servers ready; no place for a server: {reason}"
+
+
+def condition(pods: list[Pod], before: dict[str, Any]) -> dict[str, str]:
+    (only,) = judge(database(), pods, before, NOON)["conditions"]
+    assert only["type"] == "Ready"
+    return dict(only)
+
+
+def test_the_condition_says_whether_the_customer_can_work() -> None:
+    degraded = condition([PRIMARY, REPLICAS[0]], {"phase": "Ready"})
+    assert (degraded["status"], degraded["reason"]) == ("True", "Degraded")
+    assert degraded["message"] == "2 of 3 servers ready"
+    lost = condition([PRIMARY], {"phase": "Ready"})
+    assert (lost["status"], lost["reason"]) == ("False", "Unavailable")
+
+
+def test_the_condition_keeps_its_time_until_it_changes() -> None:
+    old = {"type": "Ready", "status": "True", "lastTransitionTime": "2026-11-30T00:00:00Z"}
+    before = {"phase": "Ready", "conditions": [{"type": "Other"}, old]}
+    assert condition([PRIMARY, REPLICAS[0]], before)["lastTransitionTime"] == "2026-11-30T00:00:00Z"
+    assert condition([PRIMARY], before)["lastTransitionTime"] == "2026-12-01T12:00:00Z"
+    assert condition([PRIMARY], {})["lastTransitionTime"] == "2026-12-01T12:00:00Z"
