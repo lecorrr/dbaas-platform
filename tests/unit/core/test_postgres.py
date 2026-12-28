@@ -1,0 +1,82 @@
+from unit.core.examples import database
+
+from dbaas.core.model import PLANS, Engine
+from dbaas.core.postgres import cluster
+
+ORDERS = database(name="orders", engine=Engine.POSTGRESQL, version="18")
+
+
+def test_a_write_is_confirmed_when_a_second_server_has_it() -> None:
+    assert cluster(ORDERS)["spec"]["postgresql"]["synchronous"] == {
+        "method": "any",
+        "number": 1,
+        "dataDurability": "required",
+        "failoverQuorum": True,
+    }
+
+
+def test_a_single_server_does_not_wait_for_another() -> None:
+    spec = cluster(database(engine=Engine.POSTGRESQL, version="17", highly_available=False))["spec"]
+    assert spec["instances"] == 1
+    assert "synchronous" not in spec["postgresql"]
+
+
+def test_every_server_is_on_a_computer_of_its_own() -> None:
+    spec = cluster(ORDERS)["spec"]
+    assert spec["instances"] == 3
+    assert spec["affinity"] == {
+        "enablePodAntiAffinity": True,
+        "podAntiAffinityType": "required",
+        "topologyKey": "kubernetes.io/hostname",
+    }
+
+
+def test_passwords_and_data_never_travel_unencrypted() -> None:
+    assert cluster(ORDERS)["spec"]["postgresql"]["pg_hba"] == ["hostnossl all all all reject"]
+
+
+def test_the_pods_carry_the_name_of_the_database() -> None:
+    manifest = cluster(ORDERS)
+    assert (manifest["apiVersion"], manifest["kind"]) == ("postgresql.cnpg.io/v1", "Cluster")
+    assert manifest["metadata"]["name"] == "orders"
+    assert manifest["spec"]["inheritedMetadata"] == {"labels": {"dbaas.internal/database": "orders"}}
+    assert manifest["spec"]["imageName"] == "ghcr.io/cloudnative-pg/postgresql:18.7-minimal-trixie"
+
+
+def test_the_plan_decides_the_size() -> None:
+    small = cluster(ORDERS)["spec"]
+    assert small["storage"] == {"size": "1Gi"}
+    assert small["resources"] == {
+        "requests": {"cpu": "500m", "memory": "256Mi"},
+        "limits": {"cpu": "500m", "memory": "256Mi"},
+    }
+    assert small["postgresql"]["parameters"] == {
+        "max_connections": "50",
+        "shared_buffers": "64MB",
+        "effective_cache_size": "192MB",
+        "maintenance_work_mem": "32MB",
+        "work_mem": "4MB",
+        "max_wal_size": "256MB",
+        "max_slot_wal_keep_size": "256MB",
+    }
+    medium = cluster(database(engine=Engine.POSTGRESQL, version="18", plan=PLANS["medium"]))["spec"]
+    assert medium["storage"] == {"size": "4Gi"}
+    assert medium["postgresql"]["parameters"]["shared_buffers"] == "128MB"
+    assert medium["postgresql"]["parameters"]["max_wal_size"] == "1024MB"
+
+
+def test_checksums_are_on_and_the_customer_gets_a_database_of_their_own() -> None:
+    assert cluster(ORDERS)["spec"]["bootstrap"] == {
+        "initdb": {"database": "app", "owner": "app", "dataChecksums": True}
+    }
+
+
+def test_a_server_that_has_to_stop_does_not_wait_for_its_clients() -> None:
+    assert cluster(ORDERS)["spec"]["smartShutdownTimeout"] == 0
+
+
+def test_a_server_notices_within_seconds_that_kubernetes_is_gone() -> None:
+    assert cluster(ORDERS)["spec"]["env"] == [
+        {"name": "HTTP2_READ_IDLE_TIMEOUT_SECONDS", "value": "5"},
+        {"name": "HTTP2_PING_TIMEOUT_SECONDS", "value": "3"},
+    ]
