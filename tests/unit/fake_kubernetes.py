@@ -1,0 +1,142 @@
+"""A Kubernetes API server in memory, as far as the platform uses one."""
+
+import base64
+import copy
+import json
+from collections.abc import Callable
+from itertools import count
+from typing import Any
+
+import httpx
+
+from dbaas.core.model import API_VERSION, Manifest
+from dbaas.kubernetes import Kubernetes
+
+type Key = tuple[str, str, str]
+
+
+class KilledError(BaseException):
+    """The process is gone. Not an Exception, so that no handler takes it for a failed request."""
+
+
+class FakeKubernetes:
+    def __init__(self) -> None:
+        self.objects: dict[Key, Manifest] = {}
+        self._numbers = count(1)
+        # Called after every request that changed something.
+        self.after_change: Callable[[], None] = lambda: None
+        self.changes = 0
+        # Requests that fail: the start of "METHOD plural/name", and the HTTP status.
+        self.broken: dict[str, int] = {}
+
+    def api(self) -> Kubernetes:
+        return Kubernetes(httpx.AsyncClient(transport=httpx.MockTransport(self._handle)), ["https://fake"])
+
+    # For tests
+
+    def order(self, name: str, engine: str, version: str, *, customer: str = "shop", **spec: Any) -> Manifest:
+        full = {"engine": engine, "version": version, "plan": "small", "highlyAvailable": True} | spec
+        metadata = {"namespace": customer, "name": name}
+        return self._store("databases", {"apiVersion": API_VERSION, "metadata": metadata, "spec": full})
+
+    def add_customer(self, name: str) -> None:
+        self._store("namespaces", {"metadata": {"name": name, "labels": {"dbaas.internal/customer": "true"}}})
+
+    def add_pod(self, name: str, *, ready: bool = True, labels: dict[str, str], customer: str = "shop") -> None:
+        conditions = [{"type": "Ready", "status": str(ready)}]
+        metadata = {"namespace": customer, "name": name, "labels": labels}
+        self._store("pods", {"metadata": metadata, "status": {"conditions": conditions}})
+
+    def get(self, plural: str, name: str, customer: str = "shop") -> Manifest:
+        return self.objects[plural, customer, name]
+
+    def names(self, plural: str, customer: str = "shop") -> set[str]:
+        return {name for kind, namespace, name in self.objects if (kind, namespace) == (plural, customer)}
+
+    # The API
+
+    def _handle(self, request: httpx.Request) -> httpx.Response:
+        plural, namespace, name, subresource = _parse(request.url.path)
+        for what, status in self.broken.items():
+            if f"{request.method} {plural}/{name}".startswith(what):
+                return _refuse(status, f"{what} is broken")
+        if request.method == "GET" and not name:
+            return self._list(plural, namespace, request.url.params.get("labelSelector", ""))
+        key = (plural, namespace, name)
+        if request.method == "GET":
+            return httpx.Response(200, json=self.objects[key]) if key in self.objects else _refuse(404, f"no {name}")
+        return self._write(request, key, subresource)
+
+    def _list(self, plural: str, namespace: str, label: str) -> httpx.Response:
+        items = [
+            each
+            for (kind, where, _), each in sorted(self.objects.items())
+            if kind == plural
+            and namespace in ("", where)
+            and (not label or label in each["metadata"].get("labels", {}))
+        ]
+        return httpx.Response(200, json={"items": items})
+
+    def _write(self, request: httpx.Request, key: Key, subresource: str) -> httpx.Response:
+        body = json.loads(request.content or "{}")
+        content_type = request.headers["Content-Type"].removeprefix("application/")
+        if request.method == "POST":
+            key = (key[0], key[1], body["metadata"]["name"])
+            if key in self.objects:
+                return _refuse(409, f"{key[2]} already exists")
+        elif content_type != "apply-patch+yaml" and key not in self.objects:
+            return _refuse(404, f"no {key[2]}")
+        old = self.objects.get(key, {"metadata": {}})
+        expected = body.get("metadata", {}).get("resourceVersion")
+        if expected and expected != old["metadata"]["resourceVersion"]:
+            return _refuse(409, "the object has been modified")
+        if request.method == "DELETE":
+            assert body == {"propagationPolicy": "Foreground"}
+            return httpx.Response(200, json=self.objects.pop(key))
+        new = old | {"status": body["status"]} if subresource == "status" else _merged(old, body)
+        stored = self._store(key[0], new)
+        self.changes += 1
+        self.after_change()
+        return httpx.Response(200, json=stored)
+
+    def _store(self, plural: str, manifest: Manifest) -> Manifest:
+        metadata = manifest["metadata"]
+        key = (plural, metadata.get("namespace", ""), metadata["name"])
+        old = self.objects.get(key)
+        new = copy.deepcopy(manifest)
+        if "stringData" in new:
+            new["data"] = {
+                name: base64.b64encode(text.encode()).decode() for name, text in new.pop("stringData").items()
+            }
+        if plural == "services":
+            new["spec"].setdefault("clusterIP", f"10.43.0.{next(self._numbers)}")
+        new["metadata"].setdefault("uid", f"uid-{next(self._numbers)}")
+        same_order = old is not None and old.get("spec") == new.get("spec")
+        generation = old["metadata"]["generation"] if old else 0
+        new["metadata"]["generation"] = generation if same_order else generation + 1
+        if new != old:
+            new["metadata"]["resourceVersion"] = str(next(self._numbers))
+        self.objects[key] = new
+        return new
+
+
+def _parse(path: str) -> tuple[str, str, str, str]:
+    """/apis/<group>/<version>/namespaces/<namespace>/<plural>/<name>/<subresource>"""
+    parts = path.strip("/").split("/")[2 if path.startswith("/api/") else 3 :]
+    namespace = ""
+    if parts[0] == "namespaces" and len(parts) > 2:
+        _, namespace, *parts = parts
+    plural, name, subresource, *_ = [*parts, "", ""]
+    return plural, namespace, name, subresource
+
+
+def _merged(old: Manifest, change: Manifest) -> Manifest:
+    result = dict(old)
+    for key, value in change.items():
+        both = isinstance(value, dict) and isinstance(result.get(key), dict)
+        result[key] = _merged(result[key], value) if both else value
+    return result
+
+
+def _refuse(status: int, message: str) -> httpx.Response:
+    return httpx.Response(status, json={"kind": "Status", "message": message})

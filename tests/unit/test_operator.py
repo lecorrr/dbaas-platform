@@ -1,0 +1,267 @@
+import asyncio
+import copy
+from datetime import UTC, datetime, timedelta
+
+import pytest
+from unit.fake_kubernetes import FakeKubernetes, KilledError
+
+from dbaas.core.model import DATABASE_LABEL, POSTGRES_ROLE_LABEL, ROLE_LABEL, Manifest
+from dbaas.operator import Operator, pod_scripts
+
+NOON = datetime(2026, 12, 1, 12, tzinfo=UTC)
+
+
+class Sentinels:
+    """Stand-ins for the sentinels of all databases: which server number each of them names, or None for no answer."""
+
+    def __init__(self, kubernetes: FakeKubernetes) -> None:
+        self.named: list[int | None] = [0, 0, 0]
+        self._kubernetes = kubernetes
+
+    def address(self, server: int) -> str:
+        address: str = self._kubernetes.get("services", f"carts-{server}")["spec"]["clusterIP"]
+        return address
+
+    async def ask(self, sentinel: str, database: str, password: str) -> str | None:
+        assert database == "carts"
+        assert len(password) == 48
+        named = self.named[[self.address(server) for server in range(3)].index(sentinel)]
+        return None if named is None else self.address(named)
+
+
+class Platform:
+    def __init__(self) -> None:
+        self.kubernetes = FakeKubernetes()
+        self.kubernetes.add_customer("shop")
+        self.sentinels = Sentinels(self.kubernetes)
+        self.now = NOON
+        self.operator = self.another_operator()
+
+    def another_operator(self) -> Operator:
+        return Operator(self.kubernetes.api(), self.sentinels.ask, pod_scripts(), lambda: self.now)
+
+    def round(self, operator: Operator | None = None) -> None:
+        async def one_round() -> None:
+            async with asyncio.TaskGroup() as tasks:
+                await (operator or self.operator).round(tasks)
+
+        asyncio.run(one_round())
+
+    def start_redis(self, *, ready: bool = True) -> None:
+        for server in range(3):
+            self.kubernetes.add_pod(
+                f"carts-{server}", ready=ready, labels={DATABASE_LABEL: "carts", ROLE_LABEL: "replica"}
+            )
+
+    def roles(self) -> list[str]:
+        return [self.kubernetes.get("pods", f"carts-{server}")["metadata"]["labels"][ROLE_LABEL] for server in range(3)]
+
+    def status(self, name: str) -> Manifest:
+        status: Manifest = self.kubernetes.get("databases", name)["status"]
+        return status
+
+
+@pytest.fixture
+def platform() -> Platform:
+    return Platform()
+
+
+@pytest.fixture
+def carts(platform: Platform) -> Platform:
+    """A platform with a Redis database that works."""
+    platform.kubernetes.order("carts", "redis", "8")
+    platform.round()
+    platform.start_redis()
+    platform.round()
+    platform.round()
+    assert platform.status("carts")["phase"] == "Ready"
+    return platform
+
+
+def test_a_customer_gets_boundaries_before_anything_is_ordered(platform: Platform) -> None:
+    platform.round()
+    assert platform.kubernetes.names("networkpolicies") == {"only-this-customer"}
+    assert platform.kubernetes.names("resourcequotas") == {"databases"}
+    labels = platform.kubernetes.get("namespaces", "shop", "")["metadata"]["labels"]
+    assert labels["pod-security.kubernetes.io/enforce"] == "restricted"
+
+
+def test_an_order_in_a_namespace_that_is_no_customers_is_left_alone(platform: Platform) -> None:
+    platform.kubernetes.order("orders", "postgresql", "18", customer="kube-system")
+    platform.round()
+    assert platform.kubernetes.names("clusters", "kube-system") == set()
+
+
+def test_nothing_is_repaired_while_a_database_is_being_deleted(carts: Platform) -> None:
+    carts.kubernetes.get("databases", "carts")["metadata"]["deletionTimestamp"] = "2026-12-01T12:00:00Z"
+    del carts.kubernetes.objects["statefulsets", "shop", "carts"]
+    carts.now += timedelta(minutes=1)
+    carts.round()
+    assert "carts" not in carts.kubernetes.names("statefulsets")
+
+
+def test_postgresql_is_ready_when_all_its_servers_are(platform: Platform) -> None:
+    platform.kubernetes.order("orders", "postgresql", "18")
+    platform.round()
+    assert platform.kubernetes.names("clusters") == {"orders"}
+    assert platform.status("orders")["phase"] == "Creating"
+    for number, role in enumerate(("primary", "replica", "replica"), 1):
+        platform.kubernetes.add_pod(f"orders-{number}", labels={DATABASE_LABEL: "orders", POSTGRES_ROLE_LABEL: role})
+    platform.round()
+    assert platform.status("orders")["phase"] == "Ready"
+    assert platform.status("orders")["primary"] == "orders-1"
+
+
+def test_nobody_is_the_primary_of_a_new_redis_before_a_server_has_started(platform: Platform) -> None:
+    platform.kubernetes.order("carts", "redis", "8")
+    platform.round()
+    platform.start_redis(ready=False)
+    platform.round()
+    assert platform.roles() == ["replica", "replica", "replica"]
+    # With this mark a server with an empty disk refuses to be the primary, and at first all disks are empty.
+    assert "carts-initialised" not in platform.kubernetes.names("configmaps")
+
+
+def test_the_mark_is_there_before_customers_can_reach_the_primary(platform: Platform) -> None:
+    platform.kubernetes.order("carts", "redis", "8")
+    platform.round()
+    platform.start_redis()
+    seen = []
+    platform.kubernetes.after_change = lambda: seen.append(
+        ("primary" in platform.roles(), "carts-initialised" in platform.kubernetes.names("configmaps"))
+    )
+    platform.round()
+    assert platform.roles() == ["primary", "replica", "replica"]
+    assert (True, False) not in seen
+
+
+def test_the_address_follows_the_primary_that_the_sentinels_name(carts: Platform) -> None:
+    carts.sentinels.named = [None, 2, 2]
+    carts.round()
+    assert carts.roles() == ["replica", "replica", "primary"]
+
+
+@pytest.mark.parametrize("named", [[None, None, 2], [0, 1, 2], [None, None, None]])
+def test_without_a_majority_the_address_stays(carts: Platform, named: list[int | None]) -> None:
+    carts.sentinels.named = named
+    carts.round()
+    assert carts.roles() == ["primary", "replica", "replica"]
+
+
+def test_the_address_never_leads_to_two_primaries(carts: Platform) -> None:
+    carts.sentinels.named = [1, 1, 1]
+    seen = []
+    carts.kubernetes.after_change = lambda: seen.append(carts.roles().count("primary"))
+    carts.round()
+    assert carts.roles() == ["replica", "primary", "replica"]
+    assert max(seen) == 1
+
+
+def test_a_failover_does_not_wait_for_a_repair_that_fails(carts: Platform) -> None:
+    carts.sentinels.named = [1, 1, 1]
+    carts.now += timedelta(minutes=1)
+    carts.kubernetes.broken = {"PATCH statefulsets": 422}
+    carts.round()
+    assert carts.roles() == ["replica", "primary", "replica"]
+
+
+def test_an_operator_that_saw_an_older_state_changes_nothing(carts: Platform) -> None:
+    """Both operators read the pods. One is slow, and meanwhile the other has moved the address."""
+    slow = carts.another_operator()
+    carts.round(slow)
+    before = copy.deepcopy(carts.kubernetes.objects)
+
+    async def one_round() -> None:
+        async def answers_after_the_other(_sentinel: str, _database: str, _password: str) -> str:
+            carts.sentinels.named = [2, 2, 2]
+            for server, role in enumerate(("replica", "replica", "primary")):
+                pod = carts.kubernetes.get("pods", f"carts-{server}")
+                labels = {**pod["metadata"]["labels"], ROLE_LABEL: role}
+                metadata = pod["metadata"] | {"labels": labels, "resourceVersion": f"newer-{server}"}
+                carts.kubernetes.objects["pods", "shop", f"carts-{server}"] = pod | {"metadata": metadata}
+            return carts.sentinels.address(0)
+
+        slow._ask_sentinel = answers_after_the_other
+        async with asyncio.TaskGroup() as tasks:
+            await slow.round(tasks)
+
+    asyncio.run(one_round())
+    assert carts.roles() == ["replica", "replica", "primary"]
+    assert carts.kubernetes.objects.keys() == before.keys()
+
+
+def test_what_somebody_deletes_comes_back_within_half_a_minute(carts: Platform) -> None:
+    del carts.kubernetes.objects["networkpolicies", "shop", "only-this-customer"]
+    del carts.kubernetes.objects["services", "shop", "carts-rw"]
+    carts.now += timedelta(seconds=29)
+    carts.round()
+    assert "carts-rw" not in carts.kubernetes.names("services")
+    carts.now += timedelta(seconds=1)
+    carts.round()
+    assert "carts-rw" in carts.kubernetes.names("services")
+    assert carts.kubernetes.names("networkpolicies") == {"only-this-customer"}
+
+
+def test_a_database_that_works_costs_no_writes(carts: Platform) -> None:
+    before = carts.kubernetes.changes
+    carts.round()
+    carts.round()
+    assert carts.kubernetes.changes == before
+
+
+def test_one_impossible_database_does_not_stop_the_others(platform: Platform, caplog: pytest.LogCaptureFixture) -> None:
+    platform.kubernetes.order("old", "postgresql", "9")
+    platform.kubernetes.order("odd", "redis", "8", plan=None)
+    platform.kubernetes.order("orders", "postgresql", "18")
+    platform.round()
+    assert platform.kubernetes.names("clusters") == {"orders"}
+    assert "shop/old: this version of the platform does not know" in caplog.text
+
+
+def test_passwords_are_made_once(carts: Platform) -> None:
+    before = carts.kubernetes.get("secrets", "carts-app")["data"]
+    carts.now += timedelta(minutes=1)
+    carts.round()
+    carts.round(carts.another_operator())
+    assert carts.kubernetes.get("secrets", "carts-app")["data"] == before
+
+
+def _without_accidents(objects: dict[tuple[str, str, str], Manifest]) -> dict[tuple[str, str, str], Manifest]:
+    """Without passwords, addresses and version numbers, which differ from run to run."""
+    result = {}
+    for key, each in sorted(copy.deepcopy(objects).items()):
+        for name in ("uid", "resourceVersion", "generation", "ownerReferences"):
+            each["metadata"].pop(name, None)
+        if key[0] == "secrets":
+            each["data"] = sorted(each["data"])
+        if key[0] in ("services", "statefulsets"):
+            each.pop("spec")
+        result[key] = each
+    return result
+
+
+def test_an_operator_killed_after_any_change_leaves_nothing_that_the_next_one_cannot_finish() -> None:
+    def run(kill_after: int | None) -> Platform:
+        platform = Platform()
+        platform.kubernetes.order("carts", "redis", "8")
+        platform.kubernetes.order("orders", "postgresql", "18")
+
+        def die() -> None:
+            if platform.kubernetes.changes == kill_after:
+                raise KilledError
+
+        platform.kubernetes.after_change = die
+        for number in range(6):
+            if number == 2:
+                platform.start_redis()
+            try:
+                platform.round()
+            except* KilledError:
+                platform.operator = platform.another_operator()
+        return platform
+
+    unharmed = run(None)
+    assert unharmed.kubernetes.changes > 20
+    for change in range(1, unharmed.kubernetes.changes + 1):
+        killed = run(change)
+        assert _without_accidents(killed.kubernetes.objects) == _without_accidents(unharmed.kubernetes.objects), change

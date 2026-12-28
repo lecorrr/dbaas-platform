@@ -1,0 +1,74 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: dbaas-system
+  labels: {pod-security.kubernetes.io/enforce: restricted}
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata: {name: operator, namespace: dbaas-system}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata: {name: dbaas-operator}
+rules:
+  - {apiGroups: [dbaas.internal], resources: [databases/status], verbs: [update]}
+  - {apiGroups: [""], resources: [namespaces, pods], verbs: [list, patch]}
+  - apiGroups: [""]
+    resources: [configmaps, resourcequotas, services, serviceaccounts]
+    verbs: [create, patch]
+  - {apiGroups: [apps], resources: [statefulsets], verbs: [create, patch]}
+  - {apiGroups: [networking.k8s.io], resources: [networkpolicies], verbs: [create, patch]}
+  - {apiGroups: [policy], resources: [poddisruptionbudgets], verbs: [create, patch]}
+  - {apiGroups: [postgresql.cnpg.io], resources: [clusters], verbs: [create, patch]}
+  - {apiGroups: [rbac.authorization.k8s.io], resources: [roles, rolebindings], verbs: [create, patch]}
+  - {apiGroups: [""], resources: [secrets], verbs: [create, get]}
+  # Kubernetes lets it give customers only what it may do itself. That is these verbs, and to read a Secret.
+  - {apiGroups: [dbaas.internal], resources: [databases], verbs: [get, list, watch, create, patch, delete]}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata: {name: dbaas-operator}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: dbaas-operator}
+subjects: [{kind: ServiceAccount, name: operator, namespace: dbaas-system}]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: operator, namespace: dbaas-system}
+spec:
+  # Both work, all the time. There is no leader, so nothing has to be elected when one is lost.
+  replicas: 2
+  # Two versions side by side would each undo what the other writes.
+  strategy: {type: Recreate}
+  selector: {matchLabels: {app: dbaas-operator}}
+  template:
+    metadata: {labels: {app: dbaas-operator}}
+    spec:
+      serviceAccountName: operator
+      priorityClassName: system-cluster-critical
+      tolerations:
+        - {key: node.kubernetes.io/unreachable, operator: Exists, effect: NoExecute, tolerationSeconds: 10}
+        - {key: node.kubernetes.io/not-ready, operator: Exists, effect: NoExecute, tolerationSeconds: 10}
+      affinity:
+        podAntiAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            - topologyKey: kubernetes.io/hostname
+              labelSelector: {matchLabels: {app: dbaas-operator}}
+      securityContext: {runAsNonRoot: true, seccompProfile: {type: RuntimeDefault}}
+      containers:
+        - name: operator
+          image: dbaas-platform/operator:0.1.0
+          resources:
+            requests: {cpu: 100m, memory: 96Mi}
+            limits: {memory: 96Mi}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+          volumeMounts: [{name: tmp, mountPath: /tmp}]
+          # The operator touches this file after every round.
+          livenessProbe:
+            exec: {command: [sh, -c, 'test $(( $(date +%s) - $(stat -c %Y /tmp/alive) )) -lt 30']}
+            initialDelaySeconds: 30
+            periodSeconds: 10
+      volumes: [{name: tmp, emptyDir: {medium: Memory, sizeLimit: 1Mi}}]
