@@ -1,0 +1,236 @@
+import base64
+from typing import Any
+
+from unit.core.examples import database, identity
+
+from dbaas.core import redis
+from dbaas.core.model import PLANS, Manifest
+
+ADDRESSES = ["10.43.0.1", "10.43.0.2", "10.43.0.3"]
+SINGLE = database(highly_available=False)
+
+
+def workload(**changes: Any) -> dict[str, Manifest]:
+    made = redis.workload(database(**changes), ADDRESSES, {"redis.sh": "echo hello"})
+    return {each["kind"]: each for each in made}
+
+
+def settings(**changes: Any) -> dict[str, str]:
+    lines = workload(**changes)["ConfigMap"]["data"]["redis.conf"].splitlines()
+    return dict(line.split(" ", 1) for line in lines)
+
+
+def containers(**changes: Any) -> dict[str, Manifest]:
+    return {each["name"]: each for each in workload(**changes)["StatefulSet"]["spec"]["template"]["spec"]["containers"]}
+
+
+def test_the_parts_of_a_database() -> None:
+    parts = [
+        *redis.server_services(SINGLE),
+        *redis.customer_services(SINGLE),
+        *redis.secrets(SINGLE, customer_password="theirs", platform_password="ours"),
+        redis.initialised_mark(SINGLE),
+        *redis.workload(SINGLE, ADDRESSES[:1], {}),
+    ]
+    assert sorted(identity(each) for each in parts) == [
+        "apps/v1 StatefulSet shop/carts",
+        "policy/v1 PodDisruptionBudget shop/carts",
+        "v1 ConfigMap shop/carts-files",
+        "v1 ConfigMap shop/carts-initialised",
+        "v1 Secret shop/carts-app",
+        "v1 Secret shop/carts-platform",
+        "v1 Service shop/carts-0",
+        "v1 Service shop/carts-ro",
+        "v1 Service shop/carts-rw",
+    ]
+
+
+def test_every_server_has_an_address_that_does_not_change_with_its_pod() -> None:
+    services = redis.server_services(database())
+    assert [each["metadata"]["name"] for each in services] == ["carts-0", "carts-1", "carts-2"]
+    assert services[1]["spec"] == {
+        "selector": {"statefulset.kubernetes.io/pod-name": "carts-1"},
+        "ports": [{"name": "redis", "port": 6379}, {"name": "sentinel", "port": 26379}],
+        "publishNotReadyAddresses": True,
+    }
+    assert len(redis.server_services(SINGLE)) == 1
+
+
+def test_customers_have_an_address_for_the_primary_and_one_for_the_replicas() -> None:
+    to_primary, to_replicas = redis.customer_services(database())
+    assert to_primary["metadata"]["name"] == "carts-rw"
+    assert to_primary["spec"] == {
+        "selector": {"dbaas.internal/database": "carts", "dbaas.internal/role": "primary"},
+        "ports": [{"name": "redis", "port": 6379}],
+        "publishNotReadyAddresses": True,
+    }
+    assert to_replicas["metadata"]["name"] == "carts-ro"
+    assert to_replicas["spec"]["selector"]["dbaas.internal/role"] == "replica"
+    assert to_replicas["spec"]["publishNotReadyAddresses"] is False
+
+
+def test_the_customers_secret_has_all_that_a_program_needs() -> None:
+    customers, platforms = redis.secrets(database(), customer_password="theirs", platform_password="ours")
+    assert customers["metadata"]["name"] == "carts-app"
+    assert customers["stringData"] == {
+        "username": "customer",
+        "password": "theirs",
+        "host": "carts-rw.shop.svc",
+        "port": "6379",
+        "uri": "redis://customer:theirs@carts-rw.shop.svc:6379/0",
+    }
+    assert platforms["metadata"]["name"] == redis.platform_secret(database()) == "carts-platform"
+    assert platforms["stringData"] == {"password": "ours"}
+    assert "ours" not in str(customers)
+    assert (customers["kind"], platforms["kind"]) == ("Secret", "Secret")
+
+
+def test_a_password_is_read_from_a_secret_the_way_kubernetes_returns_it() -> None:
+    assert redis.password_in({"data": {"password": base64.b64encode(b"ours").decode()}}) == "ours"
+
+
+def test_the_pods_can_mount_the_mark_that_the_database_was_in_use() -> None:
+    mark = redis.initialised_mark(database())
+    assert (mark["kind"], mark["metadata"]["name"], mark["data"]) == (
+        "ConfigMap",
+        "carts-initialised",
+        {"initialised": "yes"},
+    )
+    volumes = {each["name"]: each for each in workload()["StatefulSet"]["spec"]["template"]["spec"]["volumes"]}
+    assert volumes["platform"]["projected"]["sources"] == [
+        {"configMap": {"name": "carts-files"}},
+        {"configMap": {"name": "carts-initialised", "optional": True}},
+    ]
+
+
+def test_scripts_and_settings_are_in_one_folder() -> None:
+    files = workload()["ConfigMap"]
+    assert files["metadata"]["name"] == "carts-files"
+    assert files["data"].keys() == {"redis.sh", "redis.conf"}
+    assert files["data"]["redis.sh"] == "echo hello"
+
+
+def test_a_primary_without_replicas_stops_taking_writes() -> None:
+    assert settings()["min-replicas-to-write"] == "1"
+    assert settings()["min-replicas-max-lag"] == "10"
+    assert "min-replicas-to-write" not in settings(highly_available=False)
+
+
+def test_the_settings_keep_what_customers_write() -> None:
+    small = settings()
+    assert small == {
+        "port": "6379",
+        "dir": "/data",
+        "protected-mode": "no",
+        "user": "default off",
+        "appendonly": "yes",
+        "appendfsync": "everysec",
+        "aof-timestamp-enabled": "yes",
+        "save": '""',
+        "maxmemory": "153mb",
+        "maxmemory-policy": "noeviction",
+        "repl-backlog-size": "16mb",
+        "repl-diskless-sync-delay": "0",
+        "client-output-buffer-limit": "replica 64mb 32mb 60",
+        "min-replicas-to-write": "1",
+        "min-replicas-max-lag": "10",
+    }
+    assert settings(plan=PLANS["medium"])["maxmemory"] == "307mb"
+
+
+def test_every_server_runs_redis_and_a_sentinel() -> None:
+    both = containers()
+    assert both.keys() == {"redis", "sentinel"}
+    for name, each in both.items():
+        assert each["command"] == ["/bin/sh", f"/platform/{name}.sh"]
+        assert each["image"] == "redis:8.12.2-alpine"
+        assert each["env"] == [
+            {"name": "SERVER", "valueFrom": {"fieldRef": {"fieldPath": "metadata.name"}}},
+            {"name": "SERVERS", "value": "10.43.0.1 10.43.0.2 10.43.0.3"},
+        ]
+    assert both["redis"]["ports"] == [{"containerPort": 6379}]
+    assert both["sentinel"]["ports"] == [{"containerPort": 26379}]
+    assert containers(highly_available=False).keys() == {"redis"}
+
+
+def test_only_redis_decides_whether_a_server_is_ready() -> None:
+    assert containers()["redis"]["readinessProbe"] == {
+        "exec": {"command": ["/bin/sh", "/platform/ready.sh"]},
+        "periodSeconds": 3,
+        "timeoutSeconds": 5,
+        "failureThreshold": 2,
+    }
+    assert "readinessProbe" not in containers()["sentinel"]
+
+
+def test_what_the_plan_promises_is_reserved() -> None:
+    reserved = {"cpu": "500m", "memory": "256Mi"}
+    assert containers()["redis"]["resources"] == {"requests": reserved, "limits": reserved}
+    little = {"cpu": "50m", "memory": "32Mi"}
+    assert containers()["sentinel"]["resources"] == {"requests": little, "limits": little}
+
+
+def test_each_server_is_on_a_computer_of_its_own_and_keeps_its_disk() -> None:
+    spec = workload()["StatefulSet"]["spec"]
+    assert spec["replicas"] == 3
+    (rule,) = spec["template"]["spec"]["affinity"]["podAntiAffinity"]["requiredDuringSchedulingIgnoredDuringExecution"]
+    assert rule == {
+        "labelSelector": {"matchLabels": {"dbaas.internal/database": "carts"}},
+        "topologyKey": "kubernetes.io/hostname",
+    }
+    (disk,) = spec["volumeClaimTemplates"]
+    assert disk["metadata"] == {"name": "data"}
+    assert disk["spec"] == {"accessModes": ["ReadWriteOnce"], "resources": {"requests": {"storage": "1Gi"}}}
+    assert spec["persistentVolumeClaimRetentionPolicy"] == {"whenDeleted": "Delete", "whenScaled": "Retain"}
+
+
+def test_kubernetes_neither_restarts_servers_by_itself_nor_waits_for_one_before_the_next() -> None:
+    spec = workload()["StatefulSet"]["spec"]
+    assert spec["updateStrategy"] == {"type": "OnDelete"}
+    assert spec["podManagementPolicy"] == "Parallel"
+    assert spec["serviceName"] == ""
+    budget = workload()["PodDisruptionBudget"]["spec"]
+    assert budget == {"maxUnavailable": 1, "selector": {"matchLabels": {"dbaas.internal/database": "carts"}}}
+
+
+def test_a_new_pod_is_a_replica_until_the_sentinels_say_otherwise() -> None:
+    spec = workload()["StatefulSet"]["spec"]
+    labels = {"dbaas.internal/database": "carts"}
+    assert spec["selector"] == {"matchLabels": labels}
+    assert spec["template"]["metadata"]["labels"] == labels | {"dbaas.internal/role": "replica"}
+
+
+def test_the_pods_have_no_rights_that_they_do_not_need() -> None:
+    pod = workload()["StatefulSet"]["spec"]["template"]["spec"]
+    assert (pod["automountServiceAccountToken"], pod["enableServiceLinks"]) == (False, False)
+    assert pod["securityContext"] == {
+        "runAsNonRoot": True,
+        "runAsUser": 999,
+        "runAsGroup": 1000,
+        "fsGroup": 1000,
+        "seccompProfile": {"type": "RuntimeDefault"},
+    }
+    for each in containers().values():
+        assert each["securityContext"] == {
+            "allowPrivilegeEscalation": False,
+            "readOnlyRootFilesystem": True,
+            "capabilities": {"drop": ["ALL"]},
+        }
+
+
+def test_files_are_where_the_scripts_look_for_them() -> None:
+    def mounts(container: Manifest) -> dict[str, str]:
+        return {each["name"]: each["mountPath"] for each in container["volumeMounts"]}
+
+    shared = {"data": "/data", "platform": "/platform", "secrets": "/secrets"}
+    assert mounts(containers()["sentinel"]) == shared
+    assert mounts(containers()["redis"]) == shared | {"run": "/run/redis"}
+    volumes = {each["name"]: each for each in workload()["StatefulSet"]["spec"]["template"]["spec"]["volumes"]}
+    assert volumes["run"]["emptyDir"] == {"medium": "Memory", "sizeLimit": "1Mi"}
+    assert volumes["secrets"]["projected"] == {
+        "defaultMode": 0o440,
+        "sources": [
+            {"secret": {"name": "carts-app", "items": [{"key": "password", "path": "customer"}]}},
+            {"secret": {"name": "carts-platform", "items": [{"key": "password", "path": "platform"}]}},
+        ],
+    }
