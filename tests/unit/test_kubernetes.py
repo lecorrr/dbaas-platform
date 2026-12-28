@@ -1,0 +1,131 @@
+import asyncio
+import json
+from collections.abc import Callable
+from pathlib import Path
+from typing import Any
+
+import httpx
+import pytest
+
+from dbaas.kubernetes import ConfigError, ConflictError, Kubernetes, KubernetesError, NotFoundError, from_kubeconfig
+
+type Handler = Callable[[httpx.Request], httpx.Response]
+
+
+def api(handler: Handler, *servers: str) -> Kubernetes:
+    http = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+    return Kubernetes(http, servers or ["https://one"])
+
+
+def fail_to_connect(request: httpx.Request) -> httpx.Response:
+    raise httpx.ConnectTimeout("", request=request)
+
+
+@pytest.mark.parametrize(
+    ("api_version", "kind", "namespace", "path"),
+    [
+        ("v1", "Pod", "", "/api/v1/pods"),
+        ("v1", "Service", "shop", "/api/v1/namespaces/shop/services"),
+        ("networking.k8s.io/v1", "NetworkPolicy", "shop", "/apis/networking.k8s.io/v1/namespaces/shop/networkpolicies"),
+        ("dbaas.internal/v1alpha1", "Database", "", "/apis/dbaas.internal/v1alpha1/databases"),
+    ],
+)
+def test_paths(api_version: str, kind: str, namespace: str, path: str) -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        assert request.url.path == path
+        return httpx.Response(200, json={"items": [{"metadata": {"name": "one"}}]})
+
+    found = asyncio.run(api(handler).list(api_version, kind, namespace=namespace))
+    assert found == [{"apiVersion": api_version, "kind": kind, "metadata": {"name": "one"}}]
+
+
+@pytest.mark.parametrize(
+    ("status", "expected"), [(404, NotFoundError), (409, ConflictError), (403, KubernetesError), (500, KubernetesError)]
+)
+def test_what_kubernetes_says_is_the_message(status: int, expected: type[KubernetesError]) -> None:
+    def handler(_: httpx.Request) -> httpx.Response:
+        return httpx.Response(status, json={"message": "because of this"})
+
+    with pytest.raises(expected, match="because of this") as caught:
+        asyncio.run(api(handler).get("v1", "Pod", "shop", "carts-0"))
+    assert type(caught.value) is expected
+    assert caught.value.status == status
+
+
+def test_an_answer_that_is_no_json_is_an_error() -> None:
+    with pytest.raises(KubernetesError, match="502, and the answer is no JSON"):
+        asyncio.run(api(lambda _: httpx.Response(502, text="<html>")).get("v1", "Pod", "shop", "carts-0"))
+
+
+def test_every_database_writes_under_a_name_of_its_own() -> None:
+    writers = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        writers.append(request.url.params["fieldManager"])
+        return httpx.Response(200, json={})
+
+    part = {"apiVersion": "v1", "kind": "Service", "metadata": {"namespace": "shop", "name": "carts-rw"}}
+    asyncio.run(api(handler).apply(part))
+    part["metadata"] |= {"ownerReferences": [{"uid": "uid-1"}]}  # type: ignore[operator]
+    asyncio.run(api(handler).apply(part))
+    assert writers == ["dbaas", "dbaas-uid-1"]
+
+
+def test_when_a_server_is_dead_the_next_one_is_asked() -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        return fail_to_connect(request) if request.url.host == "one" else httpx.Response(200, json={"from": "two"})
+
+    kubernetes = api(handler, "https://one", "https://two")
+    assert asyncio.run(kubernetes.get("v1", "Pod", "shop", "carts-0")) == {"from": "two"}
+
+
+def test_a_change_that_may_have_arrived_is_not_sent_to_another_server() -> None:
+    asked = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        asked.append(request.url.host)
+        raise httpx.ReadTimeout("", request=request)
+
+    with pytest.raises(KubernetesError, match="ReadTimeout"):
+        asyncio.run(api(handler, "https://one", "https://two").delete("v1", "Pod", "shop", "carts-0"))
+    assert asked == ["one"]
+
+
+def test_when_all_servers_are_dead_the_message_names_them() -> None:
+    with pytest.raises(KubernetesError, match="none of the servers answers: https://one, https://two"):
+        asyncio.run(api(fail_to_connect, "https://one", "https://two").get("v1", "Pod", "shop", "carts-0"))
+
+
+def config(**changes: Any) -> dict[str, Any]:
+    names = ("server1", "server2")
+    return {
+        "clusters": [
+            {"name": name, "cluster": {"server": f"https://{name}:6443", "certificate-authority-data": "eA=="}}
+            for name in names
+        ],
+        "contexts": [
+            {"name": name, "context": {"cluster": name, "user": "shop", "namespace": "shop"}} for name in names
+        ],
+        "users": [{"name": "shop", "user": {"token": "secret"}}],
+        "current-context": "server2",
+    } | changes
+
+
+@pytest.mark.parametrize(
+    ("change", "message"),
+    [
+        ({"current-context": "server9"}, "StopIteration"),
+        ({"users": [{"name": "shop", "user": {}}]}, "KeyError 'token'"),
+        ({"contexts": None}, "TypeError"),
+    ],
+)
+def test_a_kubeconfig_that_cannot_be_used_is_named(tmp_path: Path, change: dict[str, Any], message: str) -> None:
+    file = tmp_path / "kubeconfig"
+    file.write_text(json.dumps(config(**change)))
+    with pytest.raises(ConfigError, match=f"{file} is not a customer's kubeconfig: {message}"):
+        from_kubeconfig(file)
+
+
+def test_a_missing_kubeconfig_is_named(tmp_path: Path) -> None:
+    with pytest.raises(ConfigError, match="nowhere: No such file or directory"):
+        from_kubeconfig(tmp_path / "nowhere")
