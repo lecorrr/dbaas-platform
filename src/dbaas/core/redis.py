@@ -28,6 +28,11 @@ def servers(database: Database) -> list[str]:
     return [f"{database.name}-{ordinal}" for ordinal in range(database.servers)]
 
 
+def archivers(database: Database) -> list[str]:
+    """Where they answer. Each of them knows only what its own server has written as the primary."""
+    return [f"{server}.{database.customer}.svc:{ARCHIVER_PORT}" for server in servers(database)]
+
+
 def server_services(database: Database) -> list[Manifest]:
     """An address for every server that stays the same when its pod does not.
 

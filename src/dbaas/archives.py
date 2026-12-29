@@ -7,6 +7,7 @@ from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 
+from dbaas.core import postgres_log, redis_log
 from dbaas.core.archive import KIND, Archive, new_archive, parse_archive, status_of
 from dbaas.core.model import (
     API_VERSION,
@@ -18,21 +19,9 @@ from dbaas.core.model import (
     password_in,
 )
 from dbaas.core.postgres import CLUSTER_API_VERSION
-from dbaas.core.postgres_log import (
-    ARCHIVE_LABEL,
-    BaseBackup,
-    LogState,
-    Mark,
-    extended,
-    is_base_backup_due,
-    is_mark_due,
-    kept,
-    last_archived,
-    new_base_backup,
-    parse_base_backup,
-    trouble,
-    useless,
-)
+from dbaas.core.postgres_log import ARCHIVE_LABEL, BaseBackup, LogState, Mark
+from dbaas.core.redis import archivers
+from dbaas.core.redis_log import Report
 from dbaas.kubernetes import Kubernetes
 from dbaas.marks import Access, NoAnswerError
 from dbaas.rounds import Work
@@ -44,6 +33,7 @@ _REMEMBERED = 100
 
 type Look = Callable[[Access], Awaitable[LogState]]
 type Leave = Callable[[Access], Awaitable[Mark]]
+type Ask = Callable[[str], Awaitable[Report | None]]
 
 
 @dataclass(frozen=True)
@@ -58,11 +48,14 @@ class Archives:
         api: Kubernetes,
         look: Look,
         leave: Leave,
+        ask: Ask,
         now: Callable[[], datetime] = lambda: datetime.now(UTC),
     ) -> None:
+        """How to look at the log of a PostgreSQL and leave a mark there, and how to ask an archiver of a Redis."""
         self._api = api
         self._look = look
         self._leave = leave
+        self._ask = ask
         self._now = now
         # By customer and archive. Whoever starts anew leaves a new one.
         self._marks: defaultdict[tuple[str, str], deque[Mark]] = defaultdict(lambda: deque(maxlen=_REMEMBERED))
@@ -95,48 +88,57 @@ class Archives:
             del self._marks[key]
 
     async def _begin(self, order: Manifest) -> None:
-        database = parse_database(order)
-        if database.engine is Engine.POSTGRESQL:
-            await self._api.create(new_archive(database))
+        await self._api.create(new_archive(parse_database(order)))
 
     async def _look_after(
         self, manifest: Manifest, backup_manifests: Sequence[Manifest], database: _Database | None
     ) -> None:
         """The database is None when it was deleted."""
-        base_backups = [parse_base_backup(each) for each in backup_manifests]
-        archive = kept(parse_archive(manifest), base_backups)
-        for each in useless(base_backups, self._now()):
-            await self._api.delete(CLUSTER_API_VERSION, "Backup", archive.customer, each.name)
-        if database:
-            archive = await self._follow(archive, base_backups, database)
-            message = trouble(archive, base_backups, self._now())
-        elif any(each.first for each in base_backups):
-            message = "its database is deleted"
+        archive = parse_archive(manifest)
+        if archive.engine is Engine.REDIS:
+            reports = await self._reports(database) if database else []
+            archive = redis_log.kept(redis_log.extended(archive, reports), self._now())
+            message, is_empty = redis_log.trouble(archive, reports, self._now()), not archive.ranges
         else:
+            base_backups = [postgres_log.parse_base_backup(each) for each in backup_manifests]
+            for each in postgres_log.useless(base_backups, self._now()):
+                await self._api.delete(CLUSTER_API_VERSION, "Backup", archive.customer, each.name)
+            archive = postgres_log.kept(archive, base_backups)
+            if database:
+                archive = await self._follow(archive, base_backups, database)
+            message = postgres_log.trouble(archive, base_backups, self._now())
+            is_empty = not any(each.first for each in base_backups)
+        if database is None and is_empty:
             await self._api.delete(API_VERSION, KIND, archive.customer, archive.name)
             log.info("%s/%s: nothing is left to be restored", archive.customer, archive.name)
             return
-        status = status_of(archive, message)
+        status = status_of(archive, message if database else "its database is deleted")
         if status != manifest.get("status", {}):
             await self._api.replace_status(manifest | {"status": status})
 
+    async def _reports(self, database: _Database) -> list[Report]:
+        reports = await asyncio.gather(*(self._ask(each) for each in archivers(parse_database(database.order))))
+        return [each for each in reports if each]
+
     async def _follow(self, archive: Archive, base_backups: Sequence[BaseBackup], database: _Database) -> Archive:
-        """What can be restored by now. On the way it leaves a mark and orders a base backup, if they are due."""
+        """A PostgreSQL. On the way this leaves a mark and orders a base backup, if they are due."""
         parsed = parse_database(database.order)
         secret = await self._api.get("v1", "Secret", parsed.customer, parsed.platform_secret)
         access = Access(parsed.address, password_in(secret))
         marks = self._marks[archive.customer, archive.name]
         try:
             state = await self._look(access)
-            if is_mark_due(marks, base_backups, state):
+            if postgres_log.is_mark_due(marks, base_backups, state):
                 marks.append(await self._leave(access))
         except NoAnswerError as error:
             # It is new, or a failover is going on. If that lasts, the archive says how far behind it is.
             log.info("%s/%s: %s", archive.customer, archive.name, error)
             return archive
         since = database.cluster.get("status", {}).get("currentPrimaryTimestamp")
-        if since and is_base_backup_due(base_backups, marks[-1].file, datetime.fromisoformat(since), self._now()):
-            await self._api.create(new_base_backup(archive, self._now()))
+        if since and postgres_log.is_base_backup_due(
+            base_backups, marks[-1].file, datetime.fromisoformat(since), self._now()
+        ):
+            await self._api.create(postgres_log.new_base_backup(archive, self._now()))
             log.info("%s/%s: a base backup is ordered", archive.customer, archive.name)
-        mark = last_archived(marks, state)
-        return extended(archive, base_backups, mark, state) if mark else archive
+        mark = postgres_log.last_archived(marks, state)
+        return postgres_log.extended(archive, base_backups, mark, state) if mark else archive

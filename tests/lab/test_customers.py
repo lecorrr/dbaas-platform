@@ -153,7 +153,7 @@ def test_a_customer_does_not_see_the_databases_of_another(shop: Path, clinic: Pa
 
 
 def test_a_customer_looks_at_its_own_archives_and_changes_nothing_there(shop: Path, clinic: Path) -> None:
-    (archive,) = (each["metadata"]["name"] for each in servers.read("archives", f"--namespace={SHOP}")["items"])
+    archive = servers.read("archives", f"--namespace={SHOP}")["items"][0]["metadata"]["name"]
     assert answer(shop, lambda api: api.get(API_VERSION, "Archive", SHOP, archive)) == 200
     assert answer(clinic, lambda api: api.get(API_VERSION, "Archive", SHOP, archive)) == 403
     assert (

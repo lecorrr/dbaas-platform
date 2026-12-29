@@ -8,7 +8,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from dbaas.core.model import API_VERSION, Database, Manifest
+from dbaas.core.model import API_VERSION, Database, Engine, Manifest
 
 KIND = "Archive"
 # How long a base backup is offered for a restore, so that any moment of the last seven days can come back. The second
@@ -24,11 +24,13 @@ class Range:
 
     first: datetime
     last: datetime
-    # The rest is about PostgreSQL only. It counts its primaries, and each of them begins a new timeline.
+    # Of PostgreSQL. It counts its primaries, and each of them begins a new timeline.
     timeline: int = 0
     # Our last mark in the log. Nothing that comes after it in this range has changed anything.
     marked: datetime | None = None
     lsn: str = ""
+    # Of Redis: from when on there is a base that a restore can begin with, the oldest one first.
+    bases: tuple[datetime, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -37,6 +39,7 @@ class Archive:
     name: str
     uid: str
     database: str
+    engine: Engine
     # The newest one comes first.
     ranges: tuple[Range, ...] = ()
 
@@ -60,6 +63,7 @@ def parse_archive(manifest: Mapping[str, Any]) -> Archive:
         name=metadata["name"],
         uid=metadata["uid"],
         database=manifest["spec"]["database"],
+        engine=Engine(manifest["spec"]["engine"]),
         ranges=tuple(
             Range(
                 first=datetime.fromisoformat(each["from"]),
@@ -67,6 +71,7 @@ def parse_archive(manifest: Mapping[str, Any]) -> Archive:
                 timeline=each.get("timeline", 0),
                 marked=datetime.fromisoformat(each["marked"]) if "marked" in each else None,
                 lsn=each.get("lsn", ""),
+                bases=tuple(datetime.fromisoformat(base) for base in each.get("bases", [])),
             )
             for each in manifest.get("status", {}).get("ranges", [])
         ),
@@ -83,6 +88,7 @@ def status_of(archive: Archive, message: str) -> Manifest:
                 "timeline": each.timeline,
                 "marked": _text(each.marked),
                 "lsn": each.lsn,
+                "bases": [_text(base) for base in each.bases],
             }
         )
         for each in archive.ranges

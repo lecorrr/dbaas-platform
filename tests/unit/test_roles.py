@@ -44,7 +44,7 @@ def redis(monkeypatch: pytest.MonkeyPatch) -> Redis:
     def at_once(done: Callable[[], bool], what: str, timeout_s: float = 0) -> None:
         assert any(done() for _ in range(2)), what
 
-    monkeypatch.setattr(roles, "_redis_cli", fake.cli)
+    monkeypatch.setattr(roles, "redis_cli", fake.cli)
     monkeypatch.setattr(roles, "primary", lambda _: fake.primary)
     monkeypatch.setattr(roles, "wait_until", at_once)
     return fake

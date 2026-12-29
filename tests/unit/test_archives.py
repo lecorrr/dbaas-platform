@@ -5,8 +5,10 @@ import pytest
 from unit.fake_kubernetes import FakeKubernetes, KilledError
 
 from dbaas.archives import Archives
+from dbaas.core.archive import Range
 from dbaas.core.model import DATABASE_LABEL, Manifest
 from dbaas.core.postgres_log import LogState, Mark, silence
+from dbaas.core.redis_log import Report
 from dbaas.marks import Access, NoAnswerError
 from dbaas.rounds import Work
 
@@ -68,6 +70,8 @@ class Site:
         self._add("secrets", "orders-platform", {"stringData": {"password": "ours"}})
         self._add("clusters", "orders", {"status": {"currentPrimaryTimestamp": f"{NOON.isoformat()}"}})
         self.primary = Primary(self)
+        # What the archivers of a Redis say. The others do not answer.
+        self.reports: dict[str, Report] = {}
         self.archives = self.new_archives()
 
     def _add(self, plural: str, name: str, content: Manifest) -> None:
@@ -75,7 +79,17 @@ class Site:
         self.kubernetes._store(plural, {"metadata": metadata, **content})
 
     def new_archives(self) -> Archives:
-        return Archives(self.kubernetes.api(), self.primary.look, self.primary.leave, lambda: self.now)
+        return Archives(self.kubernetes.api(), self.primary.look, self.primary.leave, self._ask, lambda: self.now)
+
+    async def _ask(self, archiver: str) -> Report | None:
+        assert archiver in {f"carts-{number}.shop.svc:8080" for number in range(3)}
+        return self.reports.get(archiver)
+
+    def deliver(self, server: int, first: timedelta, last: timedelta) -> None:
+        """The archiver of this server has sent everything of that time, counted from noon."""
+        session = Range(NOON + first, NOON + last, bases=(NOON + first,))
+        before = self.reports.get(f"carts-{server}.shop.svc:8080", Report((), ""))
+        self.reports[f"carts-{server}.shop.svc:8080"] = Report((*before.sessions, session), "")
 
     def round(self) -> None:
         async def one_round() -> None:
@@ -105,7 +119,10 @@ class Site:
 
     @property
     def status(self) -> Manifest:
-        status: Manifest = self.kubernetes.get("archives", "orders-0a1b2c3d").get("status", {})
+        return self.status_of("orders-0a1b2c3d")
+
+    def status_of(self, archive: str) -> Manifest:
+        status: Manifest = self.kubernetes.get("archives", archive).get("status", {})
         return status
 
     def range(self, number: int = 0) -> tuple[datetime, datetime]:
@@ -235,7 +252,33 @@ def test_whoever_is_killed_after_any_change_is_followed_by_one_that_ends_the_sam
         assert killed.now - last <= 80 * SECONDS, change
 
 
-def test_redis_has_no_archive_yet(site: Site) -> None:
+@pytest.fixture
+def carts(site: Site) -> str:
+    """The name of the archive of a Redis database."""
     site.kubernetes.order("carts", "redis", "8")
-    site.pass_time(1 * MINUTES)
-    assert site.kubernetes.names("archives") == {"orders-0a1b2c3d"}
+    site.kubernetes.get("databases", "carts")["metadata"]["uid"] = "5e6f7a8b-4e5f"
+    site.pass_time(10 * SECONDS)
+    return "carts-5e6f7a8b"
+
+
+def test_of_a_redis_can_be_restored_what_its_archivers_have_delivered(site: Site, carts: str) -> None:
+    site.pass_time(10 * SECONDS)
+    assert site.status_of(carts) == {"message": "nothing can be restored yet"}
+    site.deliver(0, 10 * SECONDS, 1 * MINUTES)
+    # The new primary after a failover.
+    site.deliver(2, 80 * SECONDS, 2 * MINUTES)
+    site.pass_time(10 * SECONDS)
+    times = ("2026-12-01T12:01:20Z", "2026-12-01T12:02:00Z"), ("2026-12-01T12:00:10Z", "2026-12-01T12:01:00Z")
+    ranges = [{"from": first, "until": last, "bases": [first]} for first, last in times]
+    assert site.status_of(carts) == {"ranges": ranges}
+
+
+def test_a_deleted_redis_can_be_restored_for_eight_days_after_its_last_base(site: Site, carts: str) -> None:
+    site.deliver(0, 10 * SECONDS, 1 * MINUTES)
+    site.pass_time(10 * SECONDS)
+    before = site.status_of(carts)
+    site.kubernetes.objects.pop(("databases", "shop", "carts"))
+    site.pass_time(8 * DAYS - 1 * HOURS, step=1 * HOURS)
+    assert site.status_of(carts) == before | {"message": "its database is deleted"}
+    site.pass_time(1 * HOURS, step=1 * HOURS)
+    assert carts not in site.kubernetes.names("archives")

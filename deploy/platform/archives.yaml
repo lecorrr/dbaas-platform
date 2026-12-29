@@ -52,3 +52,4 @@ spec:
                       timeline: {type: integer}
                       marked: {type: string, format: date-time}
                       lsn: {type: string}
+                      bases: {type: array, items: {type: string, format: date-time}}

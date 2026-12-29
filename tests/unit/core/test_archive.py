@@ -9,7 +9,7 @@ from dbaas.core.archive import Archive, Range, lateness, new_archive, parse_arch
 from dbaas.core.model import Engine, Manifest
 
 ORDERS = database(name="orders", engine=Engine.POSTGRESQL, version="18", uid="0a1b2c3d-4e5f")
-EMPTY = Archive(customer="shop", name="orders-0a1b2c3d", uid="uid-9", database="orders")
+EMPTY = Archive(customer="shop", name="orders-0a1b2c3d", uid="uid-9", database="orders", engine=Engine.POSTGRESQL)
 
 moments = st.integers(0, 4_000_000_000).map(lambda seconds: datetime.fromtimestamp(seconds, UTC))
 ranges = st.builds(
@@ -19,6 +19,7 @@ ranges = st.builds(
     timeline=st.integers(0, 2**31),
     marked=st.none() | moments,
     lsn=st.sampled_from(["", "0/3000060"]),
+    bases=st.lists(moments, max_size=3).map(tuple),
 )
 
 

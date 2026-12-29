@@ -6,7 +6,7 @@ import pytest
 from unit.core.examples import NOON, identity
 
 from dbaas.core.archive import Archive, Range
-from dbaas.core.model import Manifest
+from dbaas.core.model import Engine, Manifest
 from dbaas.core.postgres_log import (
     BaseBackup,
     LogState,
@@ -24,7 +24,7 @@ from dbaas.core.postgres_log import (
 )
 
 SECOND, MINUTE, HOUR = timedelta(seconds=1), timedelta(minutes=1), timedelta(hours=1)
-EMPTY = Archive(customer="shop", name="orders-0a1b2c3d", uid="uid-9", database="orders")
+EMPTY = Archive(customer="shop", name="orders-0a1b2c3d", uid="uid-9", database="orders", engine=Engine.POSTGRESQL)
 
 
 def file(number: int, *, timeline: int = 3) -> str:

@@ -37,6 +37,13 @@ def psql(pod: str, *commands: str) -> str:
     return servers.kubectl("exec", pod, _NAMESPACE, "--container=postgres", "--", "psql", *options, *each).strip()
 
 
+def redis_cli(pod: str, *arguments: str) -> str:
+    """As the platform's own user, whose password is only in the pod."""
+    script = 'REDISCLI_AUTH=$(cat /secrets/platform) exec redis-cli --user platform "$@"'
+    command = ("sh", "-c", script, "redis-cli", *arguments)
+    return servers.kubectl("exec", pod, _NAMESPACE, "--container=redis", "--", *command)
+
+
 def move_primary(engine: str, database: str, server: str) -> None:
     on = {where: pod for pod, where in servers_of(database).items()}
     if primary(database) != on[server]:
@@ -104,15 +111,8 @@ def _postgresql_contents(pod: str, run: str) -> set[str]:
 
 
 def _redis_contents(pod: str, run: str) -> set[str]:
-    keys = _redis_cli(pod, "--scan", "--pattern", f"{run}:*", "--count", "1000").split()
+    keys = redis_cli(pod, "--scan", "--pattern", f"{run}:*", "--count", "1000").split()
     return {key.removeprefix(f"{run}:") for key in keys}
-
-
-def _redis_cli(pod: str, *arguments: str) -> str:
-    """As the platform's own user, whose password is only in the pod."""
-    script = 'REDISCLI_AUTH=$(cat /secrets/platform) exec redis-cli --user platform "$@"'
-    command = ("sh", "-c", script, "redis-cli", *arguments)
-    return servers.kubectl("exec", pod, _NAMESPACE, "--container=redis", "--", *command)
 
 
 def _promote_postgresql(database: str, pod: str) -> None:
@@ -141,19 +141,19 @@ def _promote_redis(database: str, pod: str) -> None:
 
     before = new_primary()
     # It ends by itself, in case something goes wrong here.
-    _redis_cli(old, "client", "pause", "20000", "write")
+    redis_cli(old, "client", "pause", "20000", "write")
     end = _offset(old)
     wait_until(lambda: _offset(pod) >= end, f"{pod} has everything that {old} has")
-    _redis_cli(pod, "config", "set", "replica-priority", "1")
+    redis_cli(pod, "config", "set", "replica-priority", "1")
     try:
         _let_sentinel_see(old, database, "1")
         _sentinel(old, "failover", database)
         wait_until(lambda: new_primary() != before, f"the sentinels agree on {pod}")
         # Sentinel does this too, but only after ten seconds. It sends the customers who are still connected away.
-        _redis_cli(old, "replicaof", *new_primary())
-        _redis_cli(old, "client", "unpause")
+        redis_cli(old, "replicaof", *new_primary())
+        redis_cli(old, "client", "unpause")
     finally:
-        _redis_cli(pod, "config", "set", "replica-priority", "100")
+        redis_cli(pod, "config", "set", "replica-priority", "100")
 
 
 def _let_sentinel_see(pod: str, database: str, priority: str) -> None:
@@ -170,12 +170,12 @@ def _let_sentinel_see(pod: str, database: str, priority: str) -> None:
 
 
 def _sentinel(pod: str, *command: str) -> str:
-    return _redis_cli(pod, "-p", "26379", "--raw", "sentinel", *command)
+    return redis_cli(pod, "-p", "26379", "--raw", "sentinel", *command)
 
 
 def _offset(pod: str) -> int:
     """How much of the stream of writes a server has."""
-    fields = dict(line.split(":", 1) for line in _redis_cli(pod, "info", "replication").split() if ":" in line)
+    fields = dict(line.split(":", 1) for line in redis_cli(pod, "info", "replication").split() if ":" in line)
     return int(fields["master_repl_offset"])
 
 
