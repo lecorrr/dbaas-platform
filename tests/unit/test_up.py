@@ -104,6 +104,20 @@ def test_customers_are_kept_apart_only_if_the_kernel_shows_what_passes_between_c
     up._wait_for_boundaries()
 
 
+def test_a_redis_is_up_to_date_when_all_its_servers_were_replaced() -> None:
+    def is_up_to_date(image: str = "archiver:2", **changes: int) -> bool:
+        status = {"observedGeneration": 4, "updatedReplicas": 3, "readyReplicas": 3} | changes
+        pod = {"spec": {"containers": [{"image": "redis:8"}, {"image": image}]}}
+        stateful_set = {"metadata": {"generation": 4}, "spec": {"replicas": 3, "template": pod}, "status": status}
+        return up._is_up_to_date(stateful_set, "archiver:2")
+
+    assert is_up_to_date()
+    assert not is_up_to_date("archiver:1")
+    assert not is_up_to_date(observedGeneration=3)
+    assert not is_up_to_date(updatedReplicas=2)
+    assert not is_up_to_date(readyReplicas=2)
+
+
 def test_what_is_deployed_is_of_this_version() -> None:
     """Otherwise "make up" waits for an image that nobody has, but only after it has built and loaded everything."""
     text = "\n".join(file.read_text() for file in (ROOT / "deploy" / "platform").glob("*.yaml"))

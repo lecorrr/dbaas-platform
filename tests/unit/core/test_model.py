@@ -72,8 +72,9 @@ def test_without_a_version_a_customer_gets_the_newest(monkeypatch: pytest.Monkey
     assert newest_version(Engine.REDIS) == "8"
 
 
-def pod_manifest(**changes: Any) -> Manifest:
-    metadata = {"name": "carts-0", "resourceVersion": "42", "labels": {"dbaas.internal/role": "primary"}}
+def pod_manifest(labels: Manifest | None = None, **changes: Any) -> Manifest:
+    labels = {"dbaas.internal/role": "primary"} if labels is None else labels
+    metadata = {"name": "carts-0", "uid": "uid-7", "resourceVersion": "42", "labels": labels}
     return {"metadata": metadata, "status": {"conditions": [{"type": "Ready", "status": "True"}]}} | changes
 
 
@@ -87,11 +88,14 @@ def test_a_pod_says_its_role_in_our_label_or_in_cloudnativepgs() -> None:
         "42",
     )
     assert not ours.lost
-    labels = {"cnpg.io/instanceRole": "replica"}
-    theirs = parse_pod(pod_manifest(metadata={"name": "orders-2", "resourceVersion": "1", "labels": labels}))
-    assert theirs.role is Role.REPLICA
-    nobodys = parse_pod(pod_manifest(metadata={"name": "orders-1-initdb", "resourceVersion": "1", "labels": {}}))
-    assert nobodys.role is None
+    assert parse_pod(pod_manifest({"cnpg.io/instanceRole": "replica"})).role is Role.REPLICA
+    assert parse_pod(pod_manifest({})).role is None
+
+
+def test_a_pod_says_from_which_template_it_was_made() -> None:
+    of_a_stateful_set = parse_pod(pod_manifest({"controller-revision-hash": "carts-84779b44d"}))
+    assert (of_a_stateful_set.uid, of_a_stateful_set.revision) == ("uid-7", "carts-84779b44d")
+    assert parse_pod(pod_manifest()).revision == ""
 
 
 def test_a_pod_has_an_address_as_soon_as_it_has_a_place() -> None:
@@ -100,8 +104,7 @@ def test_a_pod_has_an_address_as_soon_as_it_has_a_place() -> None:
 
 
 def test_a_role_that_nobody_knows_is_no_role() -> None:
-    metadata = {"name": "orders-1", "resourceVersion": "1", "labels": {"cnpg.io/instanceRole": "unhealthy"}}
-    assert parse_pod(pod_manifest(metadata=metadata)).role is None
+    assert parse_pod(pod_manifest({"cnpg.io/instanceRole": "unhealthy"})).role is None
 
 
 def test_a_pod_that_is_going_away_is_not_ready() -> None:

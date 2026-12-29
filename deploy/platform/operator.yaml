@@ -8,6 +8,7 @@ metadata: {name: dbaas-operator}
 rules:
   - {apiGroups: [dbaas.internal], resources: [databases/status], verbs: [update]}
   - {apiGroups: [""], resources: [namespaces, pods], verbs: [list, patch]}
+  - {apiGroups: [""], resources: [pods/eviction], verbs: [create]}
   - apiGroups: [""]
     resources: [configmaps, resourcequotas, services, serviceaccounts]
     verbs: [create, patch]

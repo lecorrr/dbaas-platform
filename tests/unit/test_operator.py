@@ -40,8 +40,8 @@ class Platform:
         self.now = NOON
         self.operator = self.another_operator()
 
-    def another_operator(self) -> Operator:
-        in_pods = InPods(pod_scripts(), "archiver:1")
+    def another_operator(self, *, archiver: str = "archiver:1") -> Operator:
+        in_pods = InPods(pod_scripts(), archiver)
         return Operator(self.kubernetes.api(), self.sentinels.ask, self._followers, in_pods, lambda: self.now)
 
     async def _followers(self, primary: str) -> set[str] | None:
@@ -55,10 +55,12 @@ class Platform:
         asyncio.run(one_round())
 
     def start_redis(self, *, ready: bool = True) -> None:
+        """What Kubernetes does with pods that are missing."""
+        revision = self.kubernetes.get("statefulsets", "carts")["status"]["updateRevision"]
         for server in range(3):
-            self.kubernetes.add_pod(
-                f"carts-{server}", ready=ready, labels={DATABASE_LABEL: "carts", ROLE_LABEL: "replica"}
-            )
+            if f"carts-{server}" not in self.kubernetes.names("pods"):
+                labels = {DATABASE_LABEL: "carts", ROLE_LABEL: "replica", "controller-revision-hash": revision}
+                self.kubernetes.add_pod(f"carts-{server}", ready=ready, labels=labels)
 
     def start_postgres(self) -> None:
         for number, role in enumerate(("primary", "replica", "replica"), 1):
@@ -369,3 +371,43 @@ def test_an_operator_killed_after_any_change_leaves_nothing_that_the_next_one_ca
     for change in range(1, unharmed.kubernetes.changes + 1):
         killed = run(change)
         assert _without_accidents(killed.kubernetes.objects) == _without_accidents(unharmed.kubernetes.objects), change
+
+
+def _replacements(carts: Platform) -> list[str]:
+    """The next version of the platform is at work for three minutes. Who is replaced, in this order?"""
+    carts.operator, evicted = carts.another_operator(archiver="archiver:2"), []
+    for _ in range(3 * 60):
+        there = carts.kubernetes.names("pods")
+        carts.now += timedelta(seconds=1)
+        carts.round()
+        evicted += sorted(there - carts.kubernetes.names("pods"))
+        if carts.sentinels.named == [0, 0, 0] and "carts-0" in evicted:
+            carts.sentinels.named = [1, 1, 1]
+        carts.start_redis()
+    return evicted
+
+
+def test_a_new_version_replaces_one_server_after_the_other_and_the_primary_last(carts: Platform) -> None:
+    assert _replacements(carts) == ["carts-1", "carts-2", "carts-0"]
+    assert carts.roles() == ["replica", "primary", "replica"]
+    assert _replacements(carts) == []
+
+
+def test_no_server_is_replaced_while_another_one_is_away(carts: Platform, caplog: pytest.LogCaptureFixture) -> None:
+    carts.kubernetes.get("pods", "carts-2")["status"]["conditions"][0]["status"] = "False"
+    assert _replacements(carts) == []
+    assert "disruption budget" not in caplog.text
+
+
+def test_a_server_that_was_replaced_meanwhile_is_left_alone(carts: Platform) -> None:
+    """Both operators have read the pods, and the other one was faster."""
+    carts.operator = carts.another_operator(archiver="archiver:2")
+
+    def replace() -> None:
+        carts.kubernetes.after_change = lambda: None
+        del carts.kubernetes.objects["pods", "shop", "carts-1"]
+        carts.start_redis()
+
+    carts.kubernetes.after_change = replace
+    carts.round()
+    assert carts.kubernetes.names("pods") == {"carts-0", "carts-1", "carts-2"}

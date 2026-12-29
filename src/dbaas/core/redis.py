@@ -9,6 +9,7 @@ from dbaas.core.model import (
     SECOND_SITE_URL,
     Database,
     Manifest,
+    Pod,
     Role,
     part_of,
 )
@@ -104,6 +105,19 @@ def workload(
         "spec": {"maxUnavailable": 1, "selector": {"matchLabels": {DATABASE_LABEL: database.name}}}
     }
     return [files, budget, _stateful_set(database, addresses, archiver_image)]
+
+
+def next_to_replace(stateful_set: Manifest, pods: Sequence[Pod]) -> Pod | None:
+    """A server that still runs what an earlier version of this platform has put into its pod. The primary is the last.
+
+    Kubernetes would replace them itself, but it does not know which one is the primary.
+    """
+    status = stateful_set.get("status", {})
+    if status.get("observedGeneration") != stateful_set["metadata"]["generation"]:
+        # Kubernetes has not looked at the template yet, so it has no name for what is in there.
+        return None
+    outdated = [pod for pod in pods if pod.revision != status["updateRevision"]]
+    return min(outdated, key=lambda pod: (pod.role is Role.PRIMARY, pod.name), default=None)
 
 
 def _settings(database: Database) -> str:

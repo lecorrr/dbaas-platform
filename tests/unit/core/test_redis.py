@@ -3,7 +3,7 @@ from typing import Any
 from unit.core.examples import database, identity
 
 from dbaas.core import redis
-from dbaas.core.model import PLANS, Manifest
+from dbaas.core.model import PLANS, Manifest, Pod, Role
 
 ADDRESSES = ["10.43.0.1", "10.43.0.2", "10.43.0.3"]
 SINGLE = database(highly_available=False)
@@ -221,6 +221,27 @@ def test_kubernetes_neither_restarts_servers_by_itself_nor_waits_for_one_before_
     assert spec["serviceName"] == ""
     budget = workload()["PodDisruptionBudget"]["spec"]
     assert budget == {"maxUnavailable": 1, "selector": {"matchLabels": {"dbaas.internal/database": "carts"}}}
+
+
+def pods(*revisions: str, primary: int) -> list[Pod]:
+    roles = [Role.PRIMARY if number == primary else Role.REPLICA for number in range(len(revisions))]
+    both = zip(roles, revisions, strict=True)
+    return [Pod(f"carts-{number}", role, ready=True, revision=each) for number, (role, each) in enumerate(both)]
+
+
+def test_the_primary_is_the_last_one_that_is_replaced() -> None:
+    stateful_set = {"metadata": {"generation": 3}, "status": {"observedGeneration": 3, "updateRevision": "new"}}
+    first = redis.next_to_replace(stateful_set, pods("old", "older", "old", primary=0))
+    second = redis.next_to_replace(stateful_set, pods("old", "new", "old", primary=0))
+    third = redis.next_to_replace(stateful_set, pods("old", "new", "new", primary=0))
+    assert [each and each.name for each in (first, second, third)] == ["carts-1", "carts-2", "carts-0"]
+    assert redis.next_to_replace(stateful_set, pods("new", "new", "new", primary=0)) is None
+
+
+def test_nobody_is_replaced_before_kubernetes_has_seen_the_new_template() -> None:
+    old = {"metadata": {"generation": 4}, "status": {"observedGeneration": 3, "updateRevision": "older"}}
+    assert redis.next_to_replace(old, pods("old", "old", "old", primary=0)) is None
+    assert redis.next_to_replace({"metadata": {"generation": 1}}, []) is None
 
 
 def test_a_new_pod_is_a_replica_until_the_sentinels_say_otherwise() -> None:

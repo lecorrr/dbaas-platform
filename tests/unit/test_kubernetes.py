@@ -7,8 +7,10 @@ from typing import Any
 
 import httpx
 import pytest
+from unit.core.examples import database
 
 from dbaas import kubernetes
+from dbaas.core.model import Pod, Role
 from dbaas.kubernetes import ConfigError, ConflictError, Kubernetes, KubernetesError, NotFoundError, from_kubeconfig
 
 type Handler = Callable[[httpx.Request], httpx.Response]
@@ -52,6 +54,19 @@ def test_what_kubernetes_says_is_the_message(status: int, expected: type[Kuberne
         asyncio.run(api(handler).get("v1", "Pod", "shop", "carts-0"))
     assert type(caught.value) is expected
     assert caught.value.status == status
+
+
+def test_a_pod_that_may_not_go_yet_is_not_asked_to_again_and_again() -> None:
+    asked = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        asked.append((request.method, request.url.path, json.loads(request.content)["deleteOptions"]))
+        return httpx.Response(429, json={"message": "it would violate the pod's disruption budget"})
+
+    with pytest.raises(KubernetesError, match="disruption budget"):
+        asyncio.run(api(handler).evict(database(), Pod("carts-1", Role.REPLICA, ready=True, uid="uid-7")))
+    only_this_one = {"preconditions": {"uid": "uid-7"}}
+    assert asked == [("POST", "/api/v1/namespaces/shop/pods/carts-1/eviction", only_this_one)]
 
 
 def test_an_answer_that_is_no_json_is_an_error() -> None:

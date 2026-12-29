@@ -10,7 +10,7 @@ from typing import Any
 
 import httpx
 
-from dbaas.core.model import API_VERSION, Manifest
+from dbaas.core.model import API_VERSION, DATABASE_LABEL, Manifest
 from dbaas.kubernetes import Kubernetes
 
 type Key = tuple[str, str, str]
@@ -90,8 +90,24 @@ class FakeKubernetes:
         ]
         return httpx.Response(200, json={"items": items})
 
+    def _evict(self, key: Key, eviction: Manifest) -> httpx.Response:
+        """As with a PodDisruptionBudget that lets one of the pods of a database be away."""
+        pod = self.objects[key]
+        if pod["metadata"]["uid"] != eviction["deleteOptions"]["preconditions"]["uid"]:
+            return _refuse(409, "the pod is another one")
+        pods = [each for (kind, namespace, _), each in self.objects.items() if (kind, namespace) == key[:2]]
+        others = [each for each in pods if _database(each) == _database(pod) and each is not pod]
+        if any(each["status"]["conditions"][0]["status"] != "True" for each in others):
+            return _refuse(429, "it would violate the pod's disruption budget")
+        del self.objects[key]
+        self.changes += 1
+        self.after_change()
+        return httpx.Response(201, json={})
+
     def _write(self, request: httpx.Request, key: Key, subresource: str) -> httpx.Response:
         body = json.loads(request.content or "{}")
+        if subresource == "eviction":
+            return self._evict(key, body)
         content_type = request.headers["Content-Type"].removeprefix("application/")
         if request.method == "POST":
             key = (key[0], key[1], body["metadata"]["name"])
@@ -135,10 +151,18 @@ class FakeKubernetes:
         same_order = old is not None and old.get("spec") == new.get("spec")
         generation = old["metadata"]["generation"] if old else 0
         new["metadata"]["generation"] = generation if same_order else generation + 1
+        if plural == "statefulsets":
+            present = new["metadata"]["generation"]
+            new["status"] = {"observedGeneration": present, "updateRevision": f"{metadata['name']}-{present}"}
         if new != old:
             new["metadata"]["resourceVersion"] = str(next(self._numbers))
         self.objects[key] = new
         return new
+
+
+def _database(pod: Manifest) -> str:
+    name: str = pod["metadata"]["labels"][DATABASE_LABEL]
+    return name
 
 
 def _parse(path: str) -> tuple[str, str, str, str]:

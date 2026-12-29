@@ -151,6 +151,9 @@ class Pod:
     name: str
     role: Role | None
     ready: bool
+    uid: str = ""
+    # Which version of its template it was made from.
+    revision: str = ""
     unscheduled: Unscheduled | None = None
     # Changes with every change of the pod, so that a decision about an older state can be refused.
     resource_version: str = ""
@@ -174,6 +177,8 @@ def parse_pod(manifest: Mapping[str, Any]) -> Pod:
         name=metadata["name"],
         role=Role(role) if role in Role else None,
         ready=conditions.get("Ready", {}).get("status") == "True" and "deletionTimestamp" not in metadata,
+        uid=metadata["uid"],
+        revision=labels.get("controller-revision-hash", ""),
         unscheduled=unscheduled,
         resource_version=metadata["resourceVersion"],
         address=manifest.get("status", {}).get("podIP", ""),

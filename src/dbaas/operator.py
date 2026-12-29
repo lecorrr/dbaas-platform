@@ -32,7 +32,7 @@ from dbaas.core.model import (
     parse_pod,
     password_in,
 )
-from dbaas.core.state import judge, majority, role_changes, was_created
+from dbaas.core.state import Phase, judge, majority, role_changes, was_created
 from dbaas.kubernetes import ConflictError, Kubernetes
 from dbaas.rounds import Work
 
@@ -137,15 +137,20 @@ class Operator:
             await self._api.replace_status(manifest | {"status": status})
             log.info("%s/%s: %s, %s", database.customer, database.name, status["phase"], status["message"])
         if self._is_due(database.uid, database.generation):
-            await self._carry_out(database, is_new=not was_created(before))
+            outdated = await self._carry_out(database, pods, is_new=not was_created(before))
             self._applied[database.uid] = (database.generation, self._now())
+            if outdated and status["phase"] == Phase.READY:
+                await self._api.evict(database, outdated)
+                log.info("%s/%s: %s is replaced", database.customer, database.name, outdated.name)
 
-    async def _carry_out(self, database: Database, *, is_new: bool) -> None:
+    async def _carry_out(self, database: Database, pods: Sequence[Pod], *, is_new: bool) -> Pod | None:
+        """Returns a server that has to be replaced, if there is one."""
         await self._apply(customer.access_to_password(database))
         if database.engine is Engine.POSTGRESQL:
             await self._create_once([postgres.platform_secret(database, secrets.token_hex(24))])
             await self._apply([postgres.cluster(database)])
-            return
+            # CloudNativePG replaces its servers itself.
+            return None
         if is_new:
             # And never later. The servers of a database that works would not know another password.
             theirs, ours = secrets.token_hex(24), secrets.token_hex(24)
@@ -156,7 +161,8 @@ class Operator:
         self._redis[database.uid] = RedisAccess(addresses, password_in(platform_secret))
         await self._apply(redis.customer_services(database))
         workload = redis.workload(database, addresses, self._in_pods.scripts, self._in_pods.archiver_image)
-        await self._apply(workload)
+        *_, stateful_set = await self._apply(workload)
+        return redis.next_to_replace(stateful_set, pods)
 
     async def _look_into_postgres(self, pods: list[Pod], cluster: Manifest) -> tuple[list[Pod], str]:
         """Pods that are ready are not a database that is. Here is what else there is to know."""

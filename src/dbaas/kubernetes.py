@@ -86,6 +86,18 @@ class Kubernetes:
         """Changes some fields of an object that exists."""
         await self._request("PATCH", _path(api_version, kind, namespace, name), change, "merge-patch+json")
 
+    async def evict(self, database: Database, pod: Pod) -> None:
+        """Ends a pod, unless too few of the others are ready. Then it fails, and so it does if this one is gone."""
+        path = _path("v1", "Pod", database.customer, pod.name) + "/eviction"
+        eviction = {
+            "apiVersion": "policy/v1",
+            "kind": "Eviction",
+            "metadata": {"namespace": database.customer, "name": pod.name},
+            "deleteOptions": {"preconditions": {"uid": pod.uid}},
+        }
+        # Not `_request`, which would ask again and again.
+        _answer(await self._send("POST", path, json=eviction))
+
     async def set_role(self, database: Database, pod: Pod, role: Role) -> None:
         """Fails with ConflictError if the pod has changed since it was read, because then somebody knew better."""
         metadata = {"resourceVersion": pod.resource_version, "labels": {ROLE_LABEL: role.value}}
