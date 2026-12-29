@@ -29,10 +29,10 @@ spec:
             - rule: self.metadata.name.size() <= 40 && self.metadata.name.matches('^[a-z]([-a-z0-9]*[a-z0-9])?$')
               message: a name has up to 40 lower-case letters, digits and dashes, and begins with a letter
             # Another database would have a part of that name, or the customer has something: an account, rights, a disk.
-            - rule: "!self.metadata.name.matches('^(customer|default|data-.*|.*-(app|primary))$')"
+            - rule: "!self.metadata.name.matches('^(customer|default|data-.*|.*-(app|primary|barman-cloud))$')"
               message: >-
                 the platform needs this name: a database is not called customer or default, and its name does not begin
-                with data- or end with -app or -primary
+                with data- or end with -app, -primary or -barman-cloud
           properties:
             spec:
               type: object

@@ -10,6 +10,7 @@ NOON = datetime(2026, 12, 1, 12, tzinfo=UTC)
 MADE_BY_CLOUDNATIVE_PG = {
     *((kind, "", "") for kind in ("FailoverQuorum", "Lease", "Role", "RoleBinding", "ServiceAccount")),
     *(("PodDisruptionBudget", "", end) for end in ("", "-primary")),
+    *((kind, "", "-barman-cloud") for kind in ("Role", "RoleBinding")),
     *(("Secret", "", f"-{end}") for end in ("app", "ca", "replication", "server")),
     *(("Service", "", f"-{end}") for end in ("r", "ro", "rw")),
     *((kind, "", f"-{number}") for kind in ("Pod", "PersistentVolumeClaim") for number in range(1, 10)),
