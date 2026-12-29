@@ -168,7 +168,9 @@ def test_a_single_server_does_not_start_empty_after_it_was_in_use(server: Server
 def test_customers_may_do_everything_but_run_the_server(server: Server) -> None:
     server.sentinels = all_name(FIRST)
     config = server.run("redis.sh")
-    assert "user customer on >of-the-customer ~* &* +@all -@admin -migrate\n" in config
+    assert (
+        "user customer on >of-the-customer ~* &[^_]* +@all -@admin -migrate (&* +subscribe +psubscribe +ssubscribe)\n"
+    ) in config
     assert "user platform on >of-the-platform ~* &* +@all\n" in config
     assert "masteruser platform\nmasterauth of-the-platform\n" in config
 

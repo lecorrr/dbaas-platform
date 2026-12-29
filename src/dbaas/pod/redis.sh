@@ -54,7 +54,11 @@ start() {
     cat /platform/redis.conf
     echo "replica-announce-ip $me"
     echo "user platform on >$REDISCLI_AUTH ~* &* +@all"
-    echo "user customer on >$(cat /secrets/customer) ~* &* +@all -@admin -migrate"
+    # Everything but running the server. The sentinels tell each other in the channel __sentinel__:hello who the primary
+    # is. Whoever could write there would send them to a server of their own, and they would show it our password. So a
+    # customer writes to no channel that begins with an underscore, and may listen to all.
+    echo "user customer on >$(cat /secrets/customer) ~* &[^_]* +@all -@admin -migrate" \
+      "(&* +subscribe +psubscribe +ssubscribe)"
     echo "masteruser platform"
     echo "masterauth $REDISCLI_AUTH"
     if [ "$1" != "$me" ]; then
