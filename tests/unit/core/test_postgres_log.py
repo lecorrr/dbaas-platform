@@ -131,6 +131,21 @@ def test_somebody_who_writes_takes_nothing_away_of_what_can_be_restored() -> Non
     assert (after.last, after.marked) == (NOON + 4 * HOUR - SECOND, NOON + 4 * HOUR)
 
 
+def test_a_mark_that_is_older_than_the_newest_one_changes_nothing() -> None:
+    """The note about a base backup is archived last, and it bears the name of an earlier file."""
+    base_backups = [base_backup(0 * MINUTE)]
+    before = extended(EMPTY, base_backups, mark(3 * MINUTE, 9), log(4 * MINUTE, 9))
+    assert extended(before, base_backups, mark(2 * MINUTE, 8), log(5 * MINUTE, 8)) == before
+
+
+def test_a_mark_of_a_former_primary_begins_no_range_of_its_own() -> None:
+    """The present one still names a file from before its time, as the last that it has sent."""
+    newest, former = Range(NOON + HOUR, NOON + 2 * HOUR, 4), Range(NOON, NOON + HOUR, 3)
+    backups = [base_backup(-1 * MINUTE), base_backup(59 * MINUTE, timeline=4)]
+    before = archive(newest, former)
+    assert extended(before, backups, mark(30 * MINUTE), log(3 * HOUR)) == before
+
+
 def test_with_a_new_primary_a_new_range_begins_when_it_has_a_base_backup_of_its_own() -> None:
     old = Range(NOON, NOON + HOUR, 2, NOON + HOUR + SECOND, "0/6000060")
     backups = [base_backup(-1 * MINUTE, 1, timeline=2)]

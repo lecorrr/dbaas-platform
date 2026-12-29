@@ -129,6 +129,9 @@ def _useful(archive: Archive, base_backups: Sequence[BaseBackup], timeline: int)
 def extended(archive: Archive, base_backups: Sequence[BaseBackup], mark: Mark, log: LogState) -> Archive:
     """What can be restored, now that this mark is at the second site."""
     timeline, before_the_mark = timeline_of(mark.file), _second_before(mark.at)
+    if archive.ranges and _is_older(mark, archive.ranges[0]):
+        # The last file that a primary has sent may be a note about a base backup, or one from before its own time.
+        return archive
     last = _second_before(log.at) if log.transactions == mark.silence else before_the_mark
     if goes_on(archive, timeline):
         longer = replace(archive.ranges[0], last=max(last, archive.ranges[0].last), marked=mark.at, lsn=mark.lsn)
@@ -139,6 +142,12 @@ def extended(archive: Archive, base_backups: Sequence[BaseBackup], mark: Mark, l
     if not beginnings or min(beginnings) > before_the_mark:
         return archive
     return replace(archive, ranges=(Range(min(beginnings), last, timeline, mark.at, mark.lsn), *archive.ranges))
+
+
+def _is_older(mark: Mark, newest: Range) -> bool:
+    if timeline_of(mark.file) != newest.timeline:
+        return timeline_of(mark.file) < newest.timeline
+    return newest.marked is not None and mark.at < newest.marked
 
 
 def kept(archive: Archive, base_backups: Sequence[BaseBackup]) -> Archive:
