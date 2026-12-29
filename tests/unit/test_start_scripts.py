@@ -17,9 +17,10 @@ LOST_ITS_PRIMARY = "role:slave\r\nmaster_link_status:down\r\nmaster_link_down_si
 RESTARTED_WITHOUT_PRIMARY = "role:slave\r\nmaster_link_status:down\r\nmaster_link_down_since_seconds:-1\r\n"
 
 # Answers from a folder. An address without a file there is a dead server. Some answers are for one look only: before
-# the first sleep, after it, and so on.
+# the first sleep, after it, and so on. What somebody sets is written down.
 REDIS_CLI = """#!/bin/sh
 while [ "$1" != -h ]; do shift; done
+[ "$5 $6" != "sentinel set" ] || { echo "$7 $8 $9" >>"$ANSWERS/settings"; echo OK; exit; }
 for file in "$ANSWERS/$2-$4-$5.$(cat "$ANSWERS/slept")" "$ANSWERS/$2-$4-$5"; do
   [ -e "$file" ] && exec cat "$file"
 done
@@ -91,6 +92,8 @@ class Server:
         command = ["/bin/sh", str(self.root / "platform" / script)]
         result = subprocess.run(command, env=environment, capture_output=True, text=True, timeout=20, check=False)
         self.code = result.returncode
+        settings = self.root / "answers" / "settings"
+        self.settings = settings.read_text().splitlines() if settings.exists() else []
         return result.stdout
 
     def _moved(self, script: str) -> str:
@@ -275,6 +278,32 @@ def test_one_look_is_not_enough_to_stop_a_primary(server: Server, then: tuple[st
     server.looks = [CUT_OFF, then, CUT_OFF, then]
     server.remembered = "sentinel monitor carts 10.0.0.1 6379 2\n"
     assert "(Redis stops)" not in server.run("sentinel.sh")
+
+
+EVERY_30_SECONDS, EVERY_10_SECONDS = "carts failover-timeout 15000", "carts failover-timeout 5000"
+
+
+@pytest.mark.parametrize(
+    ("looks", "settings"),
+    [
+        (
+            [IN_SYNC, LOST_ITS_PRIMARY, LOST_ITS_PRIMARY, IN_SYNC],
+            [EVERY_30_SECONDS, EVERY_10_SECONDS, EVERY_30_SECONDS],
+        ),
+        ([IN_SYNC, LOST_ITS_PRIMARY, PRIMARY], [EVERY_30_SECONDS, EVERY_10_SECONDS, EVERY_30_SECONDS]),
+        ([LOST_ITS_PRIMARY, LOST_ITS_PRIMARY], [EVERY_30_SECONDS]),
+        (["", RESTARTED_WITHOUT_PRIMARY], [EVERY_30_SECONDS]),
+    ],
+    ids=["it was there", "its replica takes over", "it has started since", "all have started since"],
+)
+def test_a_sentinel_that_saw_the_primary_go_asks_for_votes_more_often(
+    server: Server, looks: list[str], settings: list[str]
+) -> None:
+    """The others refuse every replica. Whenever one of them is elected, nothing happens until the next election."""
+    server.looks = [(each, "") for each in looks]
+    server.remembered = "sentinel monitor carts 10.0.0.1 6379 2\n"
+    server.run("sentinel.sh")
+    assert server.settings == settings
 
 
 @pytest.mark.parametrize(

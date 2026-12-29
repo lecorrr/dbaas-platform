@@ -86,6 +86,10 @@ def _drill(name: str) -> dict[str, Verdict]:
         finally:
             # Also after Ctrl+C. Otherwise a server stays cut off, and nobody remembers why.
             this.repair_it(victim)
+        if not this.heals_itself:
+            # Until the operators are back, a database is still said to be as it was before.
+            _wait_until_steady(crew, since=time.time())
+            say("customers can write again")
         _wait_until_whole()
         say("all servers of both databases work")
         _wait_until_steady(crew, since=time.time())
@@ -263,9 +267,9 @@ _RULES = (
 
 
 def _leave_one(victim: str) -> None:
-    """Long enough for the last one to take over, if anything let it."""
+    """Long enough for the last one to take over, if anything let it, and for the others to forget when they left."""
     _cut_power(victim, _next(victim))
-    time.sleep(20)
+    time.sleep(60)
 
 
 def _cut_all_power(_: str) -> None:
@@ -295,7 +299,7 @@ DRILLS = {
         "The server with both primaries loses the network to the others", _cut_off, repair_it=_reconnect
     ),
     "two-down": Drill(
-        "Two servers, one of them with both primaries, lose their power for 20 seconds. The last one waits",
+        "Two servers, one of them with both primaries, lose their power for a minute. The last one waits",
         _leave_one,
         repair_it=lambda _: servers.start(),
         heals_itself=False,

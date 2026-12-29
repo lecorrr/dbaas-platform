@@ -2,11 +2,14 @@
 
 import fcntl
 import time
+from collections.abc import Callable
+from dataclasses import replace
 from pathlib import Path
+from typing import Any
 
 import pytest
 
-from dbaas_lab import drills, roles, servers
+from dbaas_lab import drills, roles, servers, writers
 from dbaas_lab.customer import CONFIRMED, FAILED, OK
 from dbaas_lab.shell import LabError
 from dbaas_lab.verdict import Note
@@ -67,6 +70,33 @@ def test_a_drill_waits_until_somebody_has_looked_at_a_new_database(monkeypatch: 
     monkeypatch.setattr(time, "sleep", lambda _: None)
     drills._wait_until_whole()
     assert list(answers) == []
+
+
+def test_a_state_from_before_the_power_cut_does_not_count(monkeypatch: pytest.MonkeyPatch) -> None:
+    """While two servers are away nobody can write one down. The operators do again when customers can write again."""
+    seen: list[str] = []
+
+    def step(name: str) -> Callable[..., Any]:
+        return lambda *_, **__: seen.append(name)
+
+    for module, name in [
+        (drills, "order_databases"),
+        (drills, "_check_primaries"),
+        (drills, "_judge"),
+        (roles, "leader_of_kubernetes"),
+        (roles, "move_leader_of_cloudnative_pg"),
+        (roles, "move_primary"),
+        (writers, "start"),
+        (writers, "stop"),
+    ]:
+        monkeypatch.setattr(module, name, lambda *_: None)
+    monkeypatch.setattr(writers, "notes", lambda _: {"postgresql": [], "redis": []})
+    monkeypatch.setattr(drills, "_wait_until_steady", step("customers write"))
+    monkeypatch.setattr(drills, "_wait_until_whole", step("Ready"))
+    two_down = replace(drills.DRILLS["two-down"], break_it=step("no power"), repair_it=step("power"))
+    monkeypatch.setitem(drills.DRILLS, "two-down", two_down)
+    drills._drill("two-down")
+    assert seen[-5:] == ["no power", "power", "customers write", "Ready", "customers write"]
 
 
 @pytest.mark.parametrize("running", [[], ["server1", "server3"]], ids=["the lab is off", "a server is off"])
