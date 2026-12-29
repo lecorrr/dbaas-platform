@@ -1,5 +1,5 @@
 #!/bin/sh
-# Starts Kubernetes on a server of the lab. The arguments go to "k3s server".
+# The first process of a server of the lab: starts Kubernetes and keeps it running. The arguments go to "k3s server".
 set -eu
 
 # A container sees the memory of the whole computer, and Kubernetes would promise all of it to databases. So everything
@@ -21,4 +21,20 @@ systemReserved:
   memory: ${reserved_mib}Mi
 EOT
 
-exec k3s server "$@"
+# The first process of a container has to leave the root of its control groups, or nobody can limit anything below it.
+# Kubernetes does this itself when it is the first process. (From moby's hack/dind.)
+if [ -f /sys/fs/cgroup/cgroup.controllers ]; then
+  mkdir -p /sys/fs/cgroup/init
+  xargs -rn1 </sys/fs/cgroup/cgroup.procs >/sys/fs/cgroup/init/cgroup.procs || true
+  sed -e 's/ / +/g' -e 's/^/+/' </sys/fs/cgroup/cgroup.controllers >/sys/fs/cgroup/cgroup.subtree_control
+fi
+
+# On a real server systemd does this. Kubernetes ends when the others have not heard from it for some seconds, and is
+# started again, while the databases beside it go on running. That is the dangerous case, so the lab has to have it.
+trap 'kill "$kubernetes"; wait "$kubernetes"; exit' TERM
+while true; do
+  k3s server "$@" &
+  kubernetes=$!
+  wait "$kubernetes" || true
+  sleep 1
+done
