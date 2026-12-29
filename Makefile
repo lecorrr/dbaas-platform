@@ -7,7 +7,7 @@ unexport PYTHONPATH
 
 # --locked: exactly the versions in uv.lock, or an error.
 RUN := uv run --locked
-SCRIPTS := lab/server.sh src/dbaas/pod/redis.sh src/dbaas/pod/sentinel.sh src/dbaas/pod/ready.sh
+SCRIPTS := lab/server.sh lab/second-site.sh src/dbaas/pod/redis.sh src/dbaas/pod/sentinel.sh src/dbaas/pod/ready.sh
 
 help:
 	@echo "up                  build the lab, start it, or bring it up to date"

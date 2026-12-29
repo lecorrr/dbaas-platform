@@ -20,7 +20,7 @@ dbaas-lab = "dbaas_lab.cli:main"
 [dependency-groups]
 # A customer's program in the drills.
 customer = ["psycopg[binary]>=3.2", "redis>=6.0"]
-lab = [{ include-group = "customer" }, "cryptography>=46"]
+lab = [{ include-group = "customer" }, "boto3>=1.40", "cryptography>=46"]
 dev = [
     "hypothesis>=6.130",
     "mutmut>=3.3",
@@ -28,6 +28,7 @@ dev = [
     "pytest>=8.4",
     "ruff>=0.12",
     "shellcheck-py>=0.10",
+    "types-boto3[s3]>=1.40",
     "types-pyyaml>=6.0",
 ]
 

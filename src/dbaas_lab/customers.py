@@ -2,16 +2,19 @@
 
 import base64
 import json
+import secrets
 import time
 from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
+from dbaas.core.customer import SECOND_SITE
 from dbaas.core.model import CUSTOMER_LABEL
-from dbaas_lab import images, servers
+from dbaas_lab import images, second_site, servers
 from dbaas_lab.shell import LabError, keep
 
 SHOP, CLINIC = "shop", "clinic"
+CUSTOMERS = (SHOP, CLINIC)
 _VALID_FOR = "720h"
 
 
@@ -19,11 +22,30 @@ def kubeconfig(customer: str) -> Path:
     return servers.STATE / f"{customer}.kubeconfig"
 
 
-def admit(customer: str) -> None:
-    """All that makes a customer is a namespace with a label. The platform does the rest, and here we wait for it."""
+def invite(customer: str) -> None:
+    """What makes a customer: a namespace with a label, and a place of their own at the second site."""
+    second_site.furnish(customer)
     namespace = {"apiVersion": "v1", "kind": "Namespace"}
     metadata = {"name": customer, "labels": {CUSTOMER_LABEL: "true"}}
-    servers.kubectl("apply", "--server-side", "-f", "-", stdin=json.dumps(namespace | {"metadata": metadata}))
+    _apply(namespace | {"metadata": metadata})
+    secret = {"apiVersion": "v1", "kind": "Secret", "metadata": {"namespace": customer, "name": SECOND_SITE}}
+    _apply(secret | {"stringData": second_site.credentials(customer) | {"key": _encryption_key(customer)}})
+
+
+def _apply(manifest: dict[str, Any]) -> None:
+    servers.kubectl("apply", "--server-side", "--filename=-", stdin=json.dumps(manifest))
+
+
+def _encryption_key(customer: str) -> str:
+    """Made once. With another one nobody could read any more what is there already, and the store does not have it."""
+    there = servers.kubectl("get", "secret", SECOND_SITE, f"--namespace={customer}", "--ignore-not-found", "-o=json")
+    if there:
+        return base64.b64decode(json.loads(there)["data"]["key"]).decode()
+    return base64.b64encode(secrets.token_bytes(32)).decode()
+
+
+def admit(customer: str) -> None:
+    """Waits until the platform has set everything up for a customer, and writes the file with which they order."""
     token = _token(customer)
     keep(kubeconfig(customer), json.dumps(_config(customer, token), indent=2) + "\n")
 

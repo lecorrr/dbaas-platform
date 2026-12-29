@@ -9,6 +9,10 @@ _RBAC = "rbac.authorization.k8s.io"
 # Only the platform's own programs reach into a customer's namespace.
 _PLATFORM_NAMESPACES = ("dbaas-system", "cnpg-system")
 
+# The Secret with a customer's key to the place where backups lie. Whoever looks after that place makes it, not the
+# platform, and that is what makes a customer, together with the namespace.
+SECOND_SITE = "second-site"
+
 NAMESPACE_LABELS = {"pod-security.kubernetes.io/enforce": "restricted"}
 
 

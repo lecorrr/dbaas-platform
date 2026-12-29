@@ -60,6 +60,27 @@ services:
       - server3-network:/var/lib/cni
       - server3-logs:/var/log
 
+  # Another place, as far as one computer has one. Backups lie here, and no key of the platform can delete any.
+  second-site:
+    image: chrislusf/seaweedfs:4.59@sha256:99e4fa17c0e5e449e75faa67957a6216b4c342f9c5ab868474c25d5f028c3aef
+    container_name: dbaas-second-site
+    hostname: second-site
+    entrypoint: [/bin/sh, /lab/second-site.sh]
+    user: 1000:1000
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 512m
+    memswap_limit: 512m
+    logging: {driver: json-file, options: {max-size: 10m, max-file: "2"}}
+    networks: {servers: {ipv4_address: 10.79.0.20}}
+    volumes:
+      - ./lab/second-site.sh:/lab/second-site.sh:ro
+      - ./lab/second-site.toml:/etc/seaweedfs/security.toml:ro
+      - ./.lab/second-site:/keys:ro
+      - second-site:/data
+
   # Not servers. "make up" builds these images and loads them into the servers.
   operator:
     profiles: [build]
@@ -87,6 +108,7 @@ volumes:
   server3-pods:
   server3-network:
   server3-logs:
+  second-site:
 
 secrets:
   cluster-token:

@@ -1,0 +1,23 @@
+# Which certificate the parts of the store show to each other, and who has to have signed it.
+[grpc]
+ca = "/keys/ca.crt"
+
+[grpc.master]
+cert = "/keys/tls.crt"
+key = "/keys/tls.key"
+
+[grpc.volume]
+cert = "/keys/tls.crt"
+key = "/keys/tls.key"
+
+[grpc.filer]
+cert = "/keys/tls.crt"
+key = "/keys/tls.key"
+
+[grpc.s3]
+cert = "/keys/tls.crt"
+key = "/keys/tls.key"
+
+[grpc.client]
+cert = "/keys/tls.crt"
+key = "/keys/tls.key"

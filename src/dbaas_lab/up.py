@@ -10,7 +10,7 @@ from concurrent.futures import ThreadPoolExecutor
 from importlib.metadata import version
 from pathlib import Path
 
-from dbaas_lab import customers, images, servers
+from dbaas_lab import customers, images, second_site, servers
 from dbaas_lab.shell import ROOT, LabError, run, wait_until
 
 # The first one that can hand over an image for one kind of processor only.
@@ -24,6 +24,7 @@ _CNPG_SHA256 = "31b9ff24a7e69de6d2742ffc7f3bfb0363da0a98f5f1495bc625a2ee48177251
 
 def up() -> None:
     _step("computer", _check_computer)
+    second_site.prepare([*customers.CUSTOMERS, second_site.PLATFORM])
     with ThreadPoolExecutor() as pool:
         # The longest waits do not depend on each other.
         starting = pool.submit(servers.start)
@@ -36,9 +37,10 @@ def up() -> None:
     _step("loading", lambda: images.load([*others, *own.values()]))
     _step("names", _run_dns_everywhere)
     _step("boundaries", _wait_for_boundaries)
+    _step("second site", _invite_customers)
     _step("postgresql", _install_cloudnative_pg)
     _step("platform", lambda: _install_platform(own["operator"]))
-    for customer in (customers.SHOP, customers.CLINIC):
+    for customer in customers.CUSTOMERS:
         _step(customer, lambda customer=customer: customers.admit(customer))  # type: ignore[misc]
 
 
@@ -89,6 +91,13 @@ def _wait_for_boundaries() -> None:
 
     remedy = "sudo modprobe br_netfilter"
     wait_until(shown, f"the kernel shows Kubernetes what passes between two containers; try {remedy}", 60)
+
+
+def _invite_customers() -> None:
+    """Before the platform comes, because it writes there from the first moment."""
+    second_site.furnish(second_site.PLATFORM)
+    for customer in customers.CUSTOMERS:
+        customers.invite(customer)
 
 
 def _install_cloudnative_pg() -> None:
