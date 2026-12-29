@@ -7,8 +7,6 @@ import re
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 
-from botocore.exceptions import BotoCoreError, ClientError
-
 from dbaas_lab import second_site, servers
 from dbaas_lab.second_site import PLATFORM
 from dbaas_lab.shell import LabError, run
@@ -86,13 +84,7 @@ def load(name: str) -> None:
 
 def found() -> list[Snapshot]:
     """At the second site, the newest first."""
-    account = second_site.credentials(PLATFORM)
-    pages = second_site.connect(account["id"], account["secret"]).get_paginator("list_objects_v2")
-    try:
-        names = [each["Key"] for page in pages.paginate(Bucket=PLATFORM) for each in page.get("Contents", [])]
-    except (BotoCoreError, ClientError) as error:
-        raise LabError(f"the second site: {error}") from error
-    matches = [_NAME.fullmatch(name) for name in names]
+    matches = [_NAME.fullmatch(name) for name in second_site.names(PLATFORM)]
     snapshots = [Snapshot(datetime.fromtimestamp(int(match[2]), UTC), match[1]) for match in matches if match]
     return sorted(snapshots, key=lambda each: each.at, reverse=True)
 

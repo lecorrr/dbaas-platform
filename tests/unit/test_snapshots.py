@@ -2,6 +2,7 @@ import re
 from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -15,12 +16,19 @@ from dbaas_lab.snapshots import Snapshot
 NOON = datetime(2026, 12, 1, 12, tzinfo=UTC)
 
 
+class NoSuchBucketError(Exception):
+    """boto3 makes the real one when it runs."""
+
+
 class FakeStore:
     """What the second site says about the bucket of the platform, in pages."""
+
+    exceptions = SimpleNamespace(NoSuchBucket=NoSuchBucketError)
 
     def __init__(self, *pages: list[str]) -> None:
         self.pages = pages
         self.is_away = False
+        self.is_furnished = True
 
     def get_paginator(self, _: str) -> "FakeStore":
         return self
@@ -29,6 +37,8 @@ class FakeStore:
         assert Bucket == "platform"
         if self.is_away:
             raise ConnectTimeoutError(endpoint_url="https://10.79.0.20:8443")
+        if not self.is_furnished:
+            raise NoSuchBucketError
         for names in self.pages:
             yield {"Contents": [{"Key": name} for name in names]} if names else {}
 
@@ -41,7 +51,8 @@ def store(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> FakeStore:
     fake = FakeStore()
 
     def connect(account: str, secret: str) -> FakeStore:
-        assert (account, secret) == ("platform", second_site.credentials("platform")["secret"])
+        # The platform has no right to look before its bucket is furnished.
+        assert (account, secret) == ("administrator", second_site.credentials("administrator")["secret"])
         return fake
 
     monkeypatch.setattr(second_site, "connect", connect)
@@ -76,6 +87,12 @@ def test_the_newest_copy_comes_first_whichever_server_has_made_it(store: FakeSto
         Snapshot(NOON - timedelta(minutes=1), by_hand),
         Snapshot(NOON - timedelta(minutes=5), older),
     ]
+
+
+def test_a_second_site_that_nobody_has_furnished_yet_has_no_copy(store: FakeStore) -> None:
+    """`make up` was stopped right after it had started for the first time, and has to be able to go on."""
+    store.is_furnished = False
+    assert snapshots.found() == []
 
 
 def test_somebody_who_looks_sees_how_old_the_newest_copy_is(store: FakeStore) -> None:

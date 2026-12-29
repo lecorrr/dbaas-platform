@@ -92,6 +92,19 @@ def furnish(account: str) -> None:
     wait_until(is_furnished, f"the second site has a bucket for {account}", 60)
 
 
+def names(account: str) -> list[str]:
+    """All that this account has there."""
+    administrator = connect(_ADMINISTRATOR, credentials(_ADMINISTRATOR)["secret"])
+    pages = administrator.get_paginator("list_objects_v2").paginate(Bucket=account)
+    try:
+        return [each["Key"] for page in pages for each in page.get("Contents", [])]
+    except administrator.exceptions.NoSuchBucket:
+        # Nobody has furnished it yet.
+        return []
+    except (BotoCoreError, ClientError) as error:
+        raise LabError(f"the second site: {error}") from error
+
+
 def credentials(account: str) -> dict[str, str]:
     """What somebody needs who writes there with this account."""
     identities = json.loads(_accounts_file().read_text())["identities"]
