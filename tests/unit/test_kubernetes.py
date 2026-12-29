@@ -1,5 +1,6 @@
 import asyncio
 import json
+import ssl
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -146,6 +147,15 @@ def test_a_kubeconfig_that_cannot_be_used_is_named(tmp_path: Path, change: dict[
     file.write_text(json.dumps(config(**change)))
     with pytest.raises(ConfigError, match=f"{file} is not a customer's kubeconfig: {message}"):
         from_kubeconfig(file)
+
+
+def test_the_contexts_of_somebody_else_do_not_matter(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    # The certificates in here are none.
+    monkeypatch.setattr(ssl, "create_default_context", lambda **_: ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT))
+    somebody_else = {"name": "home", "context": {"cluster": "server1", "user": "admin"}}
+    file = tmp_path / "kubeconfig"
+    file.write_text(json.dumps(config(contexts=[somebody_else, *config()["contexts"]])))
+    assert from_kubeconfig(file)[1] == "shop"
 
 
 def test_a_missing_kubeconfig_is_named(tmp_path: Path) -> None:

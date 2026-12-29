@@ -196,4 +196,4 @@ def _named(entries: Iterable[Mapping[str, Any]], name: str) -> Mapping[str, Any]
 
 
 def _same_customer(context: Mapping[str, str], current: Mapping[str, str]) -> bool:
-    return (context["user"], context["namespace"]) == (current["user"], current["namespace"])
+    return (context.get("user"), context.get("namespace")) == (current["user"], current["namespace"])
