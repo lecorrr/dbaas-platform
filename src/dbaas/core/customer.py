@@ -53,12 +53,10 @@ def is_too_early(answer: Manifest) -> bool:
 
 
 def _account(customer: str) -> list[Manifest]:
+    look = ["get", "list", "watch"]
     rules = [
-        {
-            "apiGroups": [GROUP],
-            "resources": ["databases"],
-            "verbs": ["get", "list", "watch", "create", "patch", "delete"],
-        }
+        {"apiGroups": [GROUP], "resources": ["databases"], "verbs": [*look, "create", "patch", "delete"]},
+        {"apiGroups": [GROUP], "resources": ["archives"], "verbs": look},
     ]
     return [
         _object(customer, "v1", "ServiceAccount", _ACCOUNT) | {"automountServiceAccountToken": False},

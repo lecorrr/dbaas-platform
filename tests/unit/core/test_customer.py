@@ -57,13 +57,14 @@ def test_a_quota_from_before_there_were_databases(answer: Manifest, too_early: b
     assert customer.is_too_early(answer) is too_early
 
 
-def test_a_customer_may_order_databases_and_nothing_else() -> None:
+def test_a_customer_may_order_databases_and_look_at_their_archives() -> None:
     assert boundaries()["Role"]["rules"] == [
         {
             "apiGroups": ["dbaas.internal"],
             "resources": ["databases"],
             "verbs": ["get", "list", "watch", "create", "patch", "delete"],
-        }
+        },
+        {"apiGroups": ["dbaas.internal"], "resources": ["archives"], "verbs": ["get", "list", "watch"]},
     ]
     binding = boundaries()["RoleBinding"]
     assert binding["roleRef"] == {"apiGroup": "rbac.authorization.k8s.io", "kind": "Role", "name": "customer"}

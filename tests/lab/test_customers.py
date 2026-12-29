@@ -150,3 +150,13 @@ def test_a_customer_does_not_see_the_databases_of_another(shop: Path, clinic: Pa
     assert answer(shop, lambda api: api.list(API_VERSION, "Database", namespace=SHOP)) == 200
     assert answer(clinic, lambda api: api.list(API_VERSION, "Database", namespace=SHOP)) == 403
     assert answer(clinic, lambda api: api.delete(API_VERSION, "Database", SHOP, "orders")) == 403
+
+
+def test_a_customer_looks_at_its_own_archives_and_changes_nothing_there(shop: Path, clinic: Path) -> None:
+    (archive,) = (each["metadata"]["name"] for each in servers.read("archives", f"--namespace={SHOP}")["items"])
+    assert answer(shop, lambda api: api.get(API_VERSION, "Archive", SHOP, archive)) == 200
+    assert answer(clinic, lambda api: api.get(API_VERSION, "Archive", SHOP, archive)) == 403
+    assert (
+        answer(shop, lambda api: api.merge(API_VERSION, "Archive", SHOP, archive, {"spec": {"plan": "medium"}})) == 403
+    )
+    assert answer(shop, lambda api: api.delete(API_VERSION, "Archive", SHOP, archive)) == 403

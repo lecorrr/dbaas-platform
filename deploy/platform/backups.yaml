@@ -15,6 +15,24 @@ metadata: {name: way-to-second-site, namespace: dbaas-system}
 roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: way-to-second-site}
 subjects: [{kind: ServiceAccount, name: backups, namespace: dbaas-system}]
 ---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata: {name: dbaas-backups}
+rules:
+  - {apiGroups: [dbaas.internal], resources: [databases], verbs: [list]}
+  - {apiGroups: [dbaas.internal], resources: [archives], verbs: [create, delete, list]}
+  - {apiGroups: [dbaas.internal], resources: [archives/status], verbs: [update]}
+  - {apiGroups: [postgresql.cnpg.io], resources: [clusters], verbs: [list]}
+  - {apiGroups: [postgresql.cnpg.io], resources: [backups], verbs: [create, delete, list]}
+  # The password with which it asks a PostgreSQL about its log.
+  - {apiGroups: [""], resources: [secrets], verbs: [get]}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata: {name: dbaas-backups}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: dbaas-backups}
+subjects: [{kind: ServiceAccount, name: backups, namespace: dbaas-system}]
+---
 apiVersion: apps/v1
 kind: Deployment
 metadata: {name: backups, namespace: dbaas-system}

@@ -4,6 +4,7 @@ import base64
 import copy
 import json
 from collections.abc import Callable
+from datetime import UTC, datetime
 from itertools import count
 from typing import Any
 
@@ -30,6 +31,7 @@ class FakeKubernetes:
         self.broken: dict[str, int] = {}
         # Whether the part of Kubernetes that counts has found out that there are databases.
         self.counts_databases = True
+        self.clock: Callable[[], datetime] = lambda: datetime(2026, 12, 1, 12, tzinfo=UTC)
 
     def api(self) -> Kubernetes:
         return Kubernetes(httpx.AsyncClient(transport=httpx.MockTransport(self._handle)), ["https://fake"])
@@ -129,6 +131,7 @@ class FakeKubernetes:
         if plural == "services":
             new["spec"].setdefault("clusterIP", f"10.43.0.{next(self._numbers)}")
         new["metadata"].setdefault("uid", f"uid-{next(self._numbers)}")
+        new["metadata"].setdefault("creationTimestamp", f"{self.clock():%Y-%m-%dT%H:%M:%SZ}")
         same_order = old is not None and old.get("spec") == new.get("spec")
         generation = old["metadata"]["generation"] if old else 0
         new["metadata"]["generation"] = generation if same_order else generation + 1

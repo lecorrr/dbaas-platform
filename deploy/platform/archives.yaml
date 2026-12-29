@@ -1,0 +1,54 @@
+# What the second site has of a database. The platform writes it, and the customer can look at it. It stays when the
+# database is deleted, until there is nothing left to be restored.
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  name: archives.dbaas.internal
+spec:
+  group: dbaas.internal
+  scope: Namespaced
+  names: {kind: Archive, plural: archives, singular: archive}
+  versions:
+    - name: v1alpha1
+      served: true
+      storage: true
+      subresources: {status: {}}
+      additionalPrinterColumns:
+        - {name: Database, type: string, jsonPath: .spec.database}
+        - {name: Engine, type: string, jsonPath: .spec.engine}
+        - {name: From, type: string, jsonPath: ".status.ranges[0].from"}
+        - {name: Until, type: string, jsonPath: ".status.ranges[0].until"}
+        - {name: Message, type: string, jsonPath: .status.message}
+      schema:
+        openAPIV3Schema:
+          type: object
+          required: [spec]
+          properties:
+            spec:
+              description: What the database was that this is about.
+              type: object
+              required: [database, engine, version, plan]
+              x-kubernetes-validations:
+                - {rule: self == oldSelf, message: an archive stays with its database}
+              properties:
+                database: {type: string}
+                engine: {type: string}
+                version: {type: string}
+                plan: {type: string}
+            status:
+              type: object
+              properties:
+                message: {type: string}
+                ranges:
+                  description: Every second in them can be restored. The newest one comes first.
+                  type: array
+                  items:
+                    type: object
+                    required: [from, until]
+                    properties:
+                      from: {type: string, format: date-time}
+                      until: {type: string, format: date-time}
+                      # The rest is for the platform. src/dbaas/core/archive.py says what it means.
+                      timeline: {type: integer}
+                      marked: {type: string, format: date-time}
+                      lsn: {type: string}

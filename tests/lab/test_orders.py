@@ -140,6 +140,8 @@ def test_a_wrong_order_is_refused(wrong: dict[str, str], message: str) -> None:
         (("delete", "namespace", SHOP), "this namespace belongs to a customer"),
         (("delete", "crd", "databases.dbaas.internal"), "all databases of all customers would go with it"),
         (("delete", "crd", "clusters.postgresql.cnpg.io"), "all databases of all customers would go with it"),
+        (("delete", "crd", "archives.dbaas.internal"), "all databases of all customers would go with it"),
+        (("delete", "archives", "--all"), "an archive goes by itself"),
         *(
             (("delete", *part), "this is a part of a database")
             for part in (
@@ -150,6 +152,7 @@ def test_a_wrong_order_is_refused(wrong: dict[str, str], message: str) -> None:
                 ("secret", "orders-ca"),
                 ("service", "carts-0"),
                 ("serviceaccount", "orders"),
+                ("backups.postgresql.cnpg.io", "--all"),
             )
         ),
     ],

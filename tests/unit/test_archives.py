@@ -1,0 +1,241 @@
+import asyncio
+from datetime import UTC, datetime, timedelta
+
+import pytest
+from unit.fake_kubernetes import FakeKubernetes, KilledError
+
+from dbaas.archives import Archives
+from dbaas.core.model import DATABASE_LABEL, Manifest
+from dbaas.core.postgres_log import LogState, Mark, silence
+from dbaas.marks import Access, NoAnswerError
+from dbaas.rounds import Work
+
+NOON = datetime(2026, 12, 1, 12, tzinfo=UTC)
+SECONDS, MINUTES, HOURS, DAYS = (timedelta(**{unit: 1}) for unit in ("seconds", "minutes", "hours", "days"))
+
+
+class Primary:
+    """A PostgreSQL that sends its log to the second site, one file after the other."""
+
+    def __init__(self, site: "Site") -> None:
+        self._site = site
+        self.answers = True
+        self.timeline = 1
+        self.file = 5
+        self.is_empty = True
+        self.archived = 4
+        self.last_transaction = 700
+        self.marks = 0
+
+    def name(self, file: int) -> str:
+        return f"{self.timeline:08X}00000000{file:08X}"
+
+    def write(self) -> None:
+        self.last_transaction += 1
+        self.is_empty = False
+
+    def send(self) -> None:
+        """What happens to a file after a minute, if there is anything in it."""
+        if not self.is_empty:
+            self.archived, self.file, self.is_empty = self.file, self.file + 1, True
+
+    async def look(self, access: Access) -> LogState:
+        self._let_in(access)
+        present = self.last_transaction + 1
+        return LogState(self._site.now, f"{present}:{present}:", self.name(self.archived))
+
+    async def leave(self, access: Access) -> Mark:
+        self._let_in(access)
+        before = f"{self.last_transaction + 1}:{self.last_transaction + 1}:"
+        self.write()
+        self.marks += 1
+        quiet = silence(before, self.last_transaction)
+        return Mark(self._site.now, f"0/{self.file:X}000060", self.name(self.file), quiet)
+
+    def _let_in(self, access: Access) -> None:
+        assert access == Access("orders-rw.shop.svc", "ours")
+        if not self.answers:
+            raise NoAnswerError("nobody there")
+
+
+class Site:
+    def __init__(self) -> None:
+        self.now = NOON
+        self.kubernetes = FakeKubernetes()
+        self.kubernetes.clock = lambda: self.now
+        self.kubernetes.order("orders", "postgresql", "18")
+        self.kubernetes.get("databases", "orders")["metadata"]["uid"] = "0a1b2c3d-4e5f"
+        self._add("secrets", "orders-platform", {"stringData": {"password": "ours"}})
+        self._add("clusters", "orders", {"status": {"currentPrimaryTimestamp": f"{NOON.isoformat()}"}})
+        self.primary = Primary(self)
+        self.archives = self.new_archives()
+
+    def _add(self, plural: str, name: str, content: Manifest) -> None:
+        metadata = {"namespace": "shop", "name": name, "labels": {DATABASE_LABEL: "orders"}}
+        self.kubernetes._store(plural, {"metadata": metadata, **content})
+
+    def new_archives(self) -> Archives:
+        return Archives(self.kubernetes.api(), self.primary.look, self.primary.leave, lambda: self.now)
+
+    def round(self) -> None:
+        async def one_round() -> None:
+            async with asyncio.TaskGroup() as tasks:
+                await self.archives.round(Work(tasks))
+
+        try:
+            asyncio.run(one_round())
+        except* KilledError:
+            self.archives = self.new_archives()
+
+    def pass_time(self, time: timedelta, *, busy: bool = False, step: timedelta = 10 * SECONDS) -> None:
+        for _ in range(time // step):
+            self.now += step
+            if busy:
+                self.primary.write()
+            self.round()
+            if (self.now - NOON) % MINUTES < step:
+                self.primary.send()
+            self._finish_base_backups()
+
+    def _finish_base_backups(self) -> None:
+        for name in self.kubernetes.names("backups"):
+            status = {"phase": "completed", "stoppedAt": f"{self.now:%Y-%m-%dT%H:%M:%SZ}"}
+            backup = self.kubernetes.get("backups", name)
+            backup.setdefault("status", status | {"beginWal": self.primary.name(self.primary.file)})
+
+    @property
+    def status(self) -> Manifest:
+        status: Manifest = self.kubernetes.get("archives", "orders-0a1b2c3d").get("status", {})
+        return status
+
+    def range(self, number: int = 0) -> tuple[datetime, datetime]:
+        one = self.status["ranges"][number]
+        return datetime.fromisoformat(one["from"]), datetime.fromisoformat(one["until"])
+
+
+@pytest.fixture
+def site() -> Site:
+    return Site()
+
+
+def test_a_minute_after_its_creation_a_database_gets_a_base_backup_and_can_be_restored_since(site: Site) -> None:
+    site.round()
+    assert site.kubernetes.names("archives") == {"orders-0a1b2c3d"}
+    site.pass_time(50 * SECONDS)
+    assert site.kubernetes.names("backups") == set()
+    assert site.status == {"message": "nothing can be restored yet"}
+    site.pass_time(10 * SECONDS)
+    assert site.kubernetes.names("backups") == {"orders-0a1b2c3d-261201120100"}
+    site.pass_time(3 * MINUTES)
+    first, last = site.range()
+    assert first == NOON + 61 * SECONDS
+    assert last >= site.now - 11 * SECONDS
+    assert "message" not in site.status
+
+
+def test_nothing_is_written_for_a_database_that_nobody_uses(site: Site) -> None:
+    site.pass_time(5 * MINUTES)
+    marks, files = site.primary.marks, site.primary.archived
+    site.pass_time(3 * HOURS, step=1 * MINUTES)
+    assert (site.primary.marks, site.primary.archived) == (marks, files)
+    assert site.range()[1] >= site.now - 61 * SECONDS
+
+
+def test_what_is_written_can_be_restored_after_a_minute(site: Site) -> None:
+    site.pass_time(10 * MINUTES, busy=True)
+    assert site.now - site.range()[1] <= 80 * SECONDS
+
+
+def test_an_archive_that_gets_nothing_any_more_says_so(site: Site) -> None:
+    site.pass_time(5 * MINUTES)
+    site.primary.answers = False
+    site.pass_time(5 * MINUTES + 20 * SECONDS)
+    assert site.status["message"] == "nothing has arrived since then"
+    site.primary.answers = True
+    site.pass_time(1 * MINUTES)
+    assert "message" not in site.status
+
+
+def test_a_failover_begins_a_new_range_with_a_base_backup_of_the_new_primary(site: Site) -> None:
+    site.pass_time(10 * MINUTES, busy=True)
+    old = site.range()
+    site.primary.timeline = 2
+    since = site.now + 10 * SECONDS
+    site.kubernetes.get("clusters", "orders")["status"] = {"currentPrimaryTimestamp": since.isoformat()}
+    site.pass_time(1 * MINUTES, busy=True)
+    assert len(site.kubernetes.names("backups")) == 1
+    site.pass_time(4 * MINUTES, busy=True)
+    assert len(site.kubernetes.names("backups")) == 2
+    assert site.range(1) == old
+    assert old[1] < since < site.range(0)[0] < site.range(0)[1]
+
+
+def test_a_deleted_database_can_be_restored_for_eight_days(site: Site) -> None:
+    site.pass_time(1 * DAYS + 1 * HOURS, step=10 * MINUTES)
+    assert len(site.kubernetes.names("backups")) == 2
+    site.kubernetes.objects.pop(("databases", "shop", "orders"))
+    site.kubernetes.objects.pop(("clusters", "shop", "orders"))
+    deleted = site.now
+    site.pass_time(7 * DAYS + 23 * HOURS, step=1 * HOURS)
+    assert site.status["message"] == "its database is deleted"
+    first, last = site.range()
+    # The first base backup is gone by now, and with it the first day.
+    assert NOON + 1 * DAYS < first < last <= deleted
+    assert len(site.kubernetes.names("backups")) == 1
+    site.pass_time(2 * HOURS, step=1 * HOURS)
+    assert site.kubernetes.names("backups") == set()
+    assert site.kubernetes.names("archives") == set()
+
+
+def test_the_next_database_of_the_same_name_has_an_archive_of_its_own(site: Site) -> None:
+    site.pass_time(5 * MINUTES)
+    old = site.range()
+    site.kubernetes.get("databases", "orders")["metadata"]["uid"] = "99999999-4e5f"
+    site.pass_time(5 * MINUTES)
+    assert site.kubernetes.names("archives") == {"orders-0a1b2c3d", "orders-99999999"}
+    assert (site.range(), site.status["message"]) == (old, "its database is deleted")
+
+
+def test_a_base_backup_that_fails_is_tried_again_after_five_minutes(site: Site) -> None:
+    site.pass_time(50 * SECONDS)
+    site.now += 10 * SECONDS
+    site.round()
+    (name,) = site.kubernetes.names("backups")
+    site.kubernetes.get("backups", name)["status"] = {"phase": "failed", "error": "no space"}
+    site.pass_time(4 * MINUTES + 50 * SECONDS)
+    assert site.kubernetes.names("backups") == {name}
+    assert site.status["message"] == "the last base backup failed: no space"
+    site.pass_time(4 * MINUTES)
+    assert len(site.kubernetes.names("backups")) == 1
+    assert site.kubernetes.names("backups") != {name}
+    assert site.range()[0] > NOON + 6 * MINUTES
+
+
+def test_whoever_is_killed_after_any_change_is_followed_by_one_that_ends_the_same() -> None:
+    def run(kill_after: int | None) -> Site:
+        site = Site()
+
+        def die() -> None:
+            if site.kubernetes.changes == kill_after:
+                raise KilledError
+
+        site.kubernetes.after_change = die
+        site.pass_time(5 * MINUTES)
+        return site
+
+    unharmed = run(None)
+    assert unharmed.kubernetes.changes > 20
+    for change in range(1, unharmed.kubernetes.changes + 1):
+        killed = run(change)
+        for plural in ("archives", "backups"):
+            assert killed.kubernetes.names(plural) == unharmed.kubernetes.names(plural), change
+        first, last = killed.range()
+        assert first == unharmed.range()[0], change
+        # The next one waits until its own first mark has arrived.
+        assert killed.now - last <= 80 * SECONDS, change
+
+
+def test_redis_has_no_archive_yet(site: Site) -> None:
+    site.kubernetes.order("carts", "redis", "8")
+    site.pass_time(1 * MINUTES)
+    assert site.kubernetes.names("archives") == {"orders-0a1b2c3d"}
