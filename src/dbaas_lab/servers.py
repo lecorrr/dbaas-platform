@@ -3,9 +3,10 @@
 import json
 import secrets
 import time
+from pathlib import Path
 from typing import Any
 
-from dbaas_lab.shell import ROOT, LabError, run
+from dbaas_lab.shell import ROOT, LabError, keep, run
 
 NAMES = ("server1", "server2", "server3")
 STATE = ROOT / ".lab"
@@ -61,7 +62,7 @@ def ready() -> list[str]:
 
 def start(timeout_s: float = 240) -> None:
     """Starts whatever is off, and waits for all three."""
-    _make_token()
+    make_token()
     # A drill that was killed leaves one like this, and Docker does not start what is not off.
     for server in _that_are("paused"):
         run(["docker", "unpause", container(server)])
@@ -93,10 +94,14 @@ def purge() -> None:
     run(["docker", "compose", "down", "--volumes", "--remove-orphans", "--timeout", "5"], timeout_s=120)
 
 
-def _make_token() -> None:
+def make_token() -> None:
     """What a server has to know to join the cluster."""
-    token = STATE / "cluster-token"
+    token = state() / "cluster-token"
     if not token.exists():
-        STATE.mkdir(mode=0o700, exist_ok=True)
-        token.write_text(secrets.token_hex(32))
-        token.chmod(0o600)
+        keep(token, secrets.token_hex(32))
+
+
+def state() -> Path:
+    """The folder with the lab's keys. Nobody else on this computer may look into it."""
+    STATE.mkdir(mode=0o700, exist_ok=True)
+    return STATE

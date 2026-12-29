@@ -9,7 +9,7 @@ from typing import Any
 
 from dbaas.core.model import CUSTOMER_LABEL
 from dbaas_lab import images, servers
-from dbaas_lab.shell import LabError
+from dbaas_lab.shell import LabError, keep
 
 SHOP, CLINIC = "shop", "clinic"
 _VALID_FOR = "720h"
@@ -25,9 +25,7 @@ def admit(customer: str) -> None:
     metadata = {"name": customer, "labels": {CUSTOMER_LABEL: "true"}}
     servers.kubectl("apply", "--server-side", "-f", "-", stdin=json.dumps(namespace | {"metadata": metadata}))
     token = _token(customer)
-    file = kubeconfig(customer)
-    file.touch(mode=0o600)
-    file.write_text(json.dumps(_config(customer, token), indent=2) + "\n")
+    keep(kubeconfig(customer), json.dumps(_config(customer, token), indent=2) + "\n")
 
 
 def program(customer: str, name: str, arguments: Sequence[str]) -> dict[str, Any]:

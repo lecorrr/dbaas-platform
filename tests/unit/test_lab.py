@@ -1,3 +1,4 @@
+import stat
 from pathlib import Path
 
 import pytest
@@ -37,3 +38,27 @@ def test_a_server_that_an_interrupted_drill_has_left_asleep_is_woken_up(
     monkeypatch.setattr(servers, "ready", lambda: list(servers.NAMES))
     servers.start()
     assert commands[-2:] == ["docker unpause dbaas-server3", "docker compose up --detach server1 server2 server3"]
+
+
+def test_a_power_cut_leaves_a_key_or_none_and_never_half_of_one(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """A file that was new when the power went is often still there, with nothing in it."""
+
+    def the_power_goes(*_: object) -> None:
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(servers, "STATE", tmp_path / "state")
+    monkeypatch.setattr(Path, "replace", the_power_goes)
+    with pytest.raises(KeyboardInterrupt):
+        servers.make_token()
+    assert not (tmp_path / "state" / "cluster-token").exists()
+    monkeypatch.undo()
+    monkeypatch.setattr(servers, "STATE", tmp_path / "state")
+    servers.make_token()
+    token = (tmp_path / "state" / "cluster-token").read_text()
+    servers.make_token()
+    assert (tmp_path / "state" / "cluster-token").read_text() == token
+    assert len(token) == 64
+    modes = [stat.S_IMODE(path.stat().st_mode) for path in (tmp_path / "state", tmp_path / "state" / "cluster-token")]
+    assert modes == [0o700, 0o600]

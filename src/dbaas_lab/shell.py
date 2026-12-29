@@ -1,5 +1,6 @@
-"""Runs other programs, and waits for what they do. What fails raises, and the message carries what was said."""
+"""Runs other programs, waits for what they do, and keeps files. What fails raises, and says why."""
 
+import os
 import subprocess
 import time
 from collections.abc import Callable, Sequence
@@ -39,6 +40,17 @@ def pipe(source: Sequence[str], target: Sequence[str], *, timeout_s: float) -> N
             raise LabError(f"no answer within {timeout_s:.0f} s from: {' '.join(target)}") from error
     if result.returncode != 0 or sender.returncode != 0:
         raise LabError(f"{' '.join(source)} | {' '.join(target)}: {result.stderr.strip()[-1500:]}")
+
+
+def keep(file: Path, text: str, mode: int = 0o600) -> None:
+    """Writes a file completely or not at all. The power may go at any moment."""
+    new = file.with_name(f"{file.name}.new")
+    with new.open("w") as writing:
+        new.chmod(mode)
+        writing.write(text)
+        writing.flush()
+        os.fsync(writing.fileno())
+    new.replace(file)
 
 
 def wait_until(done: Callable[[], bool], what: str, timeout_s: float = 90) -> None:
