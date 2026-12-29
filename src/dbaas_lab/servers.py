@@ -1,0 +1,95 @@
+"""The three servers: containers that stand in for computers, each with its own disk, address and Kubernetes."""
+
+import json
+import secrets
+import time
+from typing import Any
+
+from dbaas_lab.shell import ROOT, LabError, run
+
+NAMES = ("server1", "server2", "server3")
+STATE = ROOT / ".lab"
+
+
+def address(server: str) -> str:
+    """compose.yaml says the same, and a test compares them."""
+    return f"10.79.0.{11 + NAMES.index(server)}"
+
+
+def container(server: str) -> str:
+    return f"dbaas-{server}"
+
+
+def running() -> list[str]:
+    names = run(["docker", "ps", "--format", "{{.Names}}"]).split()
+    return [server for server in NAMES if container(server) in names]
+
+
+def exist() -> bool:
+    """Whether there are servers at all, on or off."""
+    return bool(run(["docker", "volume", "ls", "--quiet", "--filter", "name=^dbaas-platform_server1$"]).strip())
+
+
+def on(server: str, *command: str, stdin: str | None = None, timeout_s: float = 60) -> str:
+    return run(["docker", "exec", "-i", container(server), *command], stdin=stdin, timeout_s=timeout_s)
+
+
+def kubectl(*arguments: str, stdin: str | None = None, timeout_s: float = 60, via: str | None = None) -> str:
+    """Asks the Kubernetes on one server; without `via` it is the first that runs."""
+    server = via or next(iter(running()), None)
+    if server is None:
+        raise LabError("the servers are off: make up")
+    return on(server, "kubectl", *arguments, stdin=stdin, timeout_s=timeout_s)
+
+
+def read(*arguments: str, via: str | None = None) -> Any:
+    return json.loads(kubectl("get", *arguments, "--output=json", via=via))
+
+
+def ready() -> list[str]:
+    """The servers that Kubernetes counts on."""
+    return [
+        node["metadata"]["name"]
+        for node in read("nodes")["items"]
+        if any(each["type"] == "Ready" and each["status"] == "True" for each in node["status"]["conditions"])
+    ]
+
+
+def start(timeout_s: float = 240) -> None:
+    """Starts whatever is off, and waits for all three."""
+    _make_token()
+    run(["docker", "compose", "up", "--detach", *NAMES], timeout_s=120)
+    deadline = time.monotonic() + timeout_s
+    while time.monotonic() < deadline:
+        try:
+            missing = sorted(set(NAMES) - set(ready()))
+        except LabError as error:
+            # Before two of them have found each other, Kubernetes answers nothing.
+            reason = str(error)
+        else:
+            if not missing:
+                return
+            reason = f"not ready: {', '.join(missing)}"
+        time.sleep(1)
+    raise LabError(
+        f"the servers did not get ready within {timeout_s:.0f} s; {reason}; docker logs dbaas-server1 has more, "
+        "and make stop before make up starts all of them anew"
+    )
+
+
+def stop() -> None:
+    run(["docker", "compose", "stop", "--timeout", "30"], timeout_s=120)
+
+
+def purge() -> None:
+    """Deletes the servers with everything on them."""
+    run(["docker", "compose", "down", "--volumes", "--remove-orphans", "--timeout", "5"], timeout_s=120)
+
+
+def _make_token() -> None:
+    """What a server has to know to join the cluster."""
+    token = STATE / "cluster-token"
+    if not token.exists():
+        STATE.mkdir(mode=0o700, exist_ok=True)
+        token.write_text(secrets.token_hex(32))
+        token.chmod(0o600)

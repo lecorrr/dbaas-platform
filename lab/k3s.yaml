@@ -1,0 +1,9 @@
+# Kubernetes' settings, the same on all three servers.
+token-file: /run/secrets/cluster-token
+# Customers' passwords are Secrets, and without this they lie readable in etcd's files.
+secrets-encryption: true
+
+disable: [traefik, servicelb, metrics-server]
+disable-cloud-controller: true
+disable-helm-controller: true
+etcd-disable-snapshots: true

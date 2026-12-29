@@ -1,0 +1,83 @@
+# Three servers on one computer. Each has its own disk, address and Kubernetes, and each can be switched off by itself.
+# "make up" starts them and puts the platform on them.
+#
+# Every folder that the image declares as a volume has a name here. Without one, Docker makes a volume of its own, and
+# "make purge" does not find it any more once the container has been made anew.
+name: dbaas-platform
+
+x-server: &server
+  image: rancher/k3s:v1.34.13-k3s1@sha256:fb940fd33b04fe6894e5c09ca1d976e25a5eb378e2ee49144401d660dd1d306f
+  # A server runs containers itself.
+  privileged: true
+  entrypoint: [/bin/sh, /lab/server.sh]
+  tmpfs: [/run, /var/run]
+  mem_limit: 2g
+  memswap_limit: 2g
+  logging: {driver: json-file, options: {max-size: 10m, max-file: "2"}}
+  secrets: [cluster-token]
+
+services:
+  server1:
+    <<: *server
+    container_name: dbaas-server1
+    hostname: server1
+    command: [--cluster-init]
+    networks: {servers: {ipv4_address: 10.79.0.11}}
+    volumes:
+      - ./lab/server.sh:/lab/server.sh:ro
+      - ./lab/k3s.yaml:/etc/rancher/k3s/config.yaml:ro
+      - ./deploy:/deploy:ro
+      - server1:/var/lib/rancher/k3s
+      - server1-pods:/var/lib/kubelet
+      - server1-network:/var/lib/cni
+      - server1-logs:/var/log
+  server2:
+    <<: *server
+    container_name: dbaas-server2
+    hostname: server2
+    command: [--server=https://10.79.0.11:6443]
+    networks: {servers: {ipv4_address: 10.79.0.12}}
+    volumes:
+      - ./lab/server.sh:/lab/server.sh:ro
+      - ./lab/k3s.yaml:/etc/rancher/k3s/config.yaml:ro
+      - ./deploy:/deploy:ro
+      - server2:/var/lib/rancher/k3s
+      - server2-pods:/var/lib/kubelet
+      - server2-network:/var/lib/cni
+      - server2-logs:/var/log
+  server3:
+    <<: *server
+    container_name: dbaas-server3
+    hostname: server3
+    command: [--server=https://10.79.0.11:6443]
+    networks: {servers: {ipv4_address: 10.79.0.13}}
+    volumes:
+      - ./lab/server.sh:/lab/server.sh:ro
+      - ./lab/k3s.yaml:/etc/rancher/k3s/config.yaml:ro
+      - ./deploy:/deploy:ro
+      - server3:/var/lib/rancher/k3s
+      - server3-pods:/var/lib/kubelet
+      - server3-network:/var/lib/cni
+      - server3-logs:/var/log
+
+networks:
+  servers:
+    ipam: {config: [{subnet: 10.79.0.0/24}]}
+
+volumes:
+  server1:
+  server1-pods:
+  server1-network:
+  server1-logs:
+  server2:
+  server2-pods:
+  server2-network:
+  server2-logs:
+  server3:
+  server3-pods:
+  server3-network:
+  server3-logs:
+
+secrets:
+  cluster-token:
+    file: .lab/cluster-token
