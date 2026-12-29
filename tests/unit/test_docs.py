@@ -49,6 +49,11 @@ def test_every_command_exists(page: Path) -> None:
     assert named(r"\bdbaas ([a-z]+)", page) <= set(commands or [])
 
 
+def test_the_pipeline_runs_every_drill() -> None:
+    pipeline = (ROOT / ".github" / "workflows" / "ci.yml").read_text()
+    assert re.findall(r"make drill NAME=([a-z-]+)", pipeline) == list(DRILLS)
+
+
 def test_the_changelog_begins_with_this_version() -> None:
     project = tomllib.loads((ROOT / "pyproject.toml").read_text())["project"]
     versions = re.findall(r"^## (\S+)", (ROOT / "CHANGELOG.md").read_text(), re.MULTILINE)

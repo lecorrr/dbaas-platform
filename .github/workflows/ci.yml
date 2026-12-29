@@ -1,0 +1,95 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  UV_VERSION: "0.11.32"
+
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: ${{ env.UV_VERSION }}
+          enable-cache: true
+      - run: uv sync --locked
+      - run: make lint
+      - run: make test
+      # A newer Compose knows more words, and whoever has one does not notice that an older one stops at them.
+      - name: The oldest Compose that the README promises can read compose.yaml
+        run: |
+          curl --fail --silent --show-error --location --output "$RUNNER_TEMP/compose" \
+            https://github.com/docker/compose/releases/download/v2.24.4/docker-compose-linux-x86_64
+          echo "b506272a7f34ea056e36ba23e83593c491fd8419b0ed30ecacc42fe2eee8c964  $RUNNER_TEMP/compose" | sha256sum --check
+          chmod +x "$RUNNER_TEMP/compose"
+          "$RUNNER_TEMP/compose" config --quiet
+      - run: make mutants
+
+  lab:
+    needs: check
+    # The three servers may take 6 GiB. A public repository gets runners with 16 GiB, and a private one only with 8.
+    if: ${{ !github.event.repository.private }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: ${{ env.UV_VERSION }}
+          enable-cache: true
+      - run: uv sync --locked
+      - name: Build the lab from nothing
+        run: make up
+      - name: Tests against the lab
+        run: make test-lab
+      # A drill fails when a single confirmed write is missing afterwards.
+      - run: make drill NAME=planned-move
+      - run: make drill NAME=primary-dies
+      - run: make drill NAME=primary-hangs
+      - run: make drill NAME=disk-lost
+      - run: make drill NAME=server-dies
+      - run: make drill NAME=server-hangs
+      - run: make drill NAME=server-cut-off
+      - run: make drill NAME=two-down
+      - run: make drill NAME=blackout
+      - name: Stop and start, as at the end of a day
+        run: |
+          make stop
+          make up
+          make status
+      - name: What the servers say
+        if: failure()
+        run: |
+          make status || true
+          for server in server1 server2 server3; do
+            echo "::group::$server"
+            docker logs --tail 200 "dbaas-$server" || true
+            docker exec "dbaas-$server" kubectl get pods --all-namespaces --output=wide || true
+            docker exec "dbaas-$server" sh -c 'tail -n 60 /var/log/pods/*/*/*.log' || true
+            echo "::endgroup::"
+          done
+      - name: Remove it, and look whether anything is left
+        run: |
+          make purge
+          ours=label=com.docker.compose.project=dbaas-platform
+          test -z "$(docker container ls --all --quiet --filter "$ours")"
+          test -z "$(docker volume ls --quiet --filter "$ours")"
+          test -z "$(docker network ls --quiet --filter "$ours")"
+          test -z "$(docker image ls --quiet --filter 'reference=dbaas-platform/*')"
