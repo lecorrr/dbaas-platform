@@ -3,7 +3,7 @@
 import os
 import subprocess
 import time
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -13,10 +13,25 @@ class LabError(Exception):
     """The lab cannot go on. The message is for the person at the keyboard."""
 
 
-def run(command: Sequence[str], *, stdin: str | None = None, timeout_s: float = 60) -> str:
+def run(
+    command: Sequence[str],
+    *,
+    stdin: str | None = None,
+    timeout_s: float = 60,
+    secrets: Mapping[str, str] | None = None,
+) -> str:
+    """The secrets go into the environment. Everybody on this computer can read a command line."""
+    environment = {**os.environ, **(secrets or {})}
     try:
         result = subprocess.run(
-            command, input=stdin, timeout=timeout_s, cwd=ROOT, capture_output=True, text=True, check=False
+            command,
+            input=stdin,
+            timeout=timeout_s,
+            cwd=ROOT,
+            env=environment,
+            capture_output=True,
+            text=True,
+            check=False,
         )
     except FileNotFoundError as error:
         raise LabError(f"'{command[0]}' is not installed") from error

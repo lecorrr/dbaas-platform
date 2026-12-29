@@ -30,8 +30,12 @@ def running() -> list[str]:
 
 
 def exist() -> bool:
-    """Whether there are servers at all, on or off."""
-    return bool(run(["docker", "volume", "ls", "--quiet", "--filter", "name=^dbaas-platform_server1$"]).strip())
+    """Whether there is one at all, on or off."""
+    return bool(_volumes())
+
+
+def _volumes() -> list[str]:
+    return run(["docker", "volume", "ls", "--quiet", "--filter", "name=^dbaas-platform_server[123]"]).split()
 
 
 def on(server: str, *command: str, stdin: str | None = None, timeout_s: float = 60) -> str:
@@ -52,6 +56,11 @@ def read(*arguments: str, via: str | None = None) -> Any:
 
 def apply(manifest: Mapping[str, Any]) -> None:
     kubectl("apply", "--server-side", "--filename=-", stdin=json.dumps(manifest))
+
+
+def authority() -> str:
+    """The certificate of the one who signs for Kubernetes."""
+    return on(running()[0], "cat", "/var/lib/rancher/k3s/server/tls/server-ca.crt")
 
 
 def ready() -> list[str]:
@@ -93,16 +102,32 @@ def stop() -> None:
     run(["docker", "compose", "stop", "--timeout", "30"], timeout_s=120)
 
 
+def lose() -> None:
+    """Deletes the servers with their disks. The second site stays."""
+    for name in NAMES:
+        labels = ("com.docker.compose.project=dbaas-platform", f"com.docker.compose.service={name}")
+        filters = [f"--filter=label={label}" for label in labels]
+        containers = run(["docker", "ps", "--all", "--quiet", *filters]).split()
+        if containers:
+            run(["docker", "rm", "--force", *containers])
+    volumes = _volumes()
+    if volumes:
+        run(["docker", "volume", "rm", *volumes])
+
+
 def purge() -> None:
-    """Deletes the servers with everything on them."""
+    """Deletes everything, the second site included."""
     run(["docker", "compose", "down", "--volumes", "--remove-orphans", "--timeout", "5"], timeout_s=120)
 
 
 def make_token() -> None:
     """What a server has to know to join the cluster."""
-    token = state() / "cluster-token"
-    if not token.exists():
-        keep(token, secrets.token_hex(32))
+    if not token().exists():
+        keep(token(), secrets.token_hex(32))
+
+
+def token() -> Path:
+    return state() / "cluster-token"
 
 
 @contextmanager
@@ -112,7 +137,7 @@ def alone() -> Iterator[None]:
         try:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError as error:
-            raise LabError("make up, make drill or make measure is still running") from error
+            raise LabError("make up, make drill, make measure or make rebuild is still running") from error
         yield
 
 

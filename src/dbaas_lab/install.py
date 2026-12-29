@@ -68,6 +68,11 @@ def install(start_servers: Callable[[], object]) -> Mapping[str, str]:
     return own
 
 
+def admit_customers() -> None:
+    for customer in customers.CUSTOMERS:
+        step(customer, lambda customer=customer: customers.admit(customer))  # type: ignore[misc]
+
+
 def step[T](name: str, work: Callable[[], T]) -> T:
     started = time.monotonic()
     result = work()

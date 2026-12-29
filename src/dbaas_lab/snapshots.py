@@ -11,7 +11,7 @@ from botocore.exceptions import BotoCoreError, ClientError
 
 from dbaas_lab import second_site, servers
 from dbaas_lab.second_site import PLATFORM
-from dbaas_lab.shell import LabError
+from dbaas_lab.shell import LabError, run
 
 FOLDER = "etcd"
 _NAME = re.compile(rf"{FOLDER}/([\w-]+-(\d+)\.zip)")
@@ -42,6 +42,44 @@ def prepare() -> None:
     metadata = {"namespace": "kube-system", "name": "snapshots"}
     data = {f"etcd-s3-{name}": value for name, value in settings.items()}
     servers.apply({"apiVersion": "v1", "kind": "Secret", "metadata": metadata, "stringData": data})
+
+
+def make() -> None:
+    """One more, now."""
+    before = {each.name for each in found()}
+    servers.on(servers.running()[0], "k3s", "etcd-snapshot", "save")
+    # K3s says nothing if it could keep it only on its own disk.
+    if not {each.name for each in found()} - before:
+        raise LabError("the second site has not got a copy of what Kubernetes knows")
+
+
+def load(name: str) -> None:
+    """Puts one of them on server1, which has to be off and without a disk. What it says about the others is history."""
+    account = second_site.credentials(PLATFORM)
+    secrets = {
+        "K3S_TOKEN": servers.token().read_text(),
+        "AWS_ACCESS_KEY_ID": account["id"],
+        "AWS_SECRET_ACCESS_KEY": account["secret"],
+    }
+    # Not from the Secret above, because that is in the copy.
+    settings = {
+        "cluster-reset-restore-path": name,
+        "etcd-s3-endpoint": f"{second_site.ADDRESS}:{second_site.PORT}",
+        "etcd-s3-endpoint-ca": "/ca.crt",
+        "etcd-s3-bucket": PLATFORM,
+        "etcd-s3-folder": FOLDER,
+    }
+    run(
+        [
+            *("docker", "compose", "run", "--rm", "--no-deps", "--no-TTY", "--entrypoint=k3s"),
+            *(f"--env={each}" for each in secrets),
+            f"--volume={second_site.authority()}:/ca.crt:ro",
+            *("server1", "server", "--cluster-reset", "--etcd-s3"),
+            *(f"--{setting}={value}" for setting, value in settings.items()),
+        ],
+        secrets=secrets,
+        timeout_s=180,
+    )
 
 
 def found() -> list[Snapshot]:

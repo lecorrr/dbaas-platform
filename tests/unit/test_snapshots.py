@@ -111,3 +111,44 @@ def test_kubernetes_sends_its_copies_with_the_key_that_cannot_delete_any(monkeyp
         "etcd-s3-retention": "0",
         "etcd-s3-timeout": "20s",
     }
+
+
+@pytest.mark.usefixtures("store")
+def test_a_copy_is_read_with_keys_that_nobody_else_sees(monkeypatch: pytest.MonkeyPatch) -> None:
+    commands: list[list[str]] = []
+    given: dict[str, str] = {}
+
+    def run(command: list[str], *, secrets: dict[str, str], timeout_s: float) -> str:
+        commands.append(command)
+        given.update(secrets)
+        return ""
+
+    monkeypatch.setattr(snapshots, "run", run)
+    servers.make_token()
+    snapshots.load("etcd-snapshot-server1-1.zip")
+    (command,) = commands
+    assert "--cluster-reset-restore-path=etcd-snapshot-server1-1.zip" in command
+    assert given == {
+        "K3S_TOKEN": servers.token().read_text(),
+        "AWS_ACCESS_KEY_ID": "platform",
+        "AWS_SECRET_ACCESS_KEY": second_site.credentials("platform")["secret"],
+    }
+    assert {f"--env={name}" for name in given} <= set(command)
+    assert not [value for value in given.values() if value != "platform" and value in " ".join(command)]
+
+
+def test_a_copy_that_did_not_get_there_is_none(store: FakeStore, monkeypatch: pytest.MonkeyPatch) -> None:
+    """K3s keeps it on its own disk then, and says that all is well."""
+    store.pages = (["etcd/" + name(NOON)],)
+    monkeypatch.setattr(servers, "running", lambda: ["server2", "server3"])
+    monkeypatch.setattr(servers, "on", lambda *_: "Snapshot on-demand-server2-1796126460 saved.")
+    with pytest.raises(LabError, match="the second site has not got a copy of what Kubernetes knows"):
+        snapshots.make()
+
+    def save(server: str, *command: str) -> str:
+        assert (server, *command) == ("server2", "k3s", "etcd-snapshot", "save")
+        store.pages = (["etcd/" + name(NOON), "etcd/on-demand-server2-1796126460.zip"],)
+        return ""
+
+    monkeypatch.setattr(servers, "on", save)
+    snapshots.make()

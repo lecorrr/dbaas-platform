@@ -94,8 +94,7 @@ def _token(customer: str) -> str:
 
 def _config(customer: str, token: str) -> dict[str, Any]:
     """One entry for each server. The command line takes the first that answers; kubectl has --context."""
-    authority = servers.on(servers.running()[0], "cat", "/var/lib/rancher/k3s/server/tls/server-ca.crt")
-    ca = base64.b64encode(authority.encode()).decode()
+    ca = base64.b64encode(servers.authority().encode()).decode()
     clusters = [
         {
             "name": server,

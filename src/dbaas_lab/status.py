@@ -4,11 +4,13 @@ from collections.abc import Sequence
 from datetime import UTC, datetime
 
 from dbaas.orders import table
-from dbaas_lab import servers, snapshots
+from dbaas_lab import rebuild, servers, snapshots
 from dbaas_lab.shell import run
 
 
 def status() -> None:
+    if rebuild.unfinished():
+        print("not all databases are back yet, and make rebuild goes on with that\n")
     running = servers.running()
     if not running:
         print("the servers are off: make up")

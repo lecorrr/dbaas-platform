@@ -1,5 +1,5 @@
 .DEFAULT_GOAL := help
-.PHONY: help up status drill measure stop purge check lint test mutants test-lab
+.PHONY: help up status drill measure rebuild stop purge check lint test mutants test-lab
 
 # A global PYTHONPATH, such as the one a sourced ROS 2 setup sets, would put its packages and pytest plugins ahead of
 # the virtual environment's.
@@ -16,6 +16,7 @@ help:
 	@echo "drill               the list of drills"
 	@echo "drill NAME=...      break something while customers write, and count what is lost"
 	@echo "measure TIMES=3     all drills several times, and a new table in the README"
+	@echo "rebuild             after all servers are lost: everything again, from the second site"
 	@echo "stop                stop everything, which gives the memory back; the databases stay"
 	@echo "purge               delete everything: servers, databases, images, keys"
 	@echo
@@ -31,6 +32,10 @@ drill:
 TIMES := 3
 measure:
 	$(RUN) dbaas-lab measure --times $(TIMES)
+
+# FROM names a copy of what Kubernetes knew, if it should not be the newest one.
+rebuild:
+	$(RUN) dbaas-lab rebuild $(FROM)
 
 check: lint test mutants
 

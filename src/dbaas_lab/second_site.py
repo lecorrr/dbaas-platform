@@ -58,6 +58,25 @@ def prepare(accounts: Sequence[str]) -> None:
         keep(_accounts_file(), json.dumps({"identities": identities}, indent=2) + "\n", 0o644)
 
 
+def start() -> None:
+    """Only this, without the servers. Returns when it answers."""
+    _wake()
+    run(["docker", "compose", "up", "--detach", "second-site"], timeout_s=600)
+
+    def answers() -> bool:
+        try:
+            connect(_ADMINISTRATOR, credentials(_ADMINISTRATOR)["secret"]).list_buckets()
+        except (BotoCoreError, ClientError) as error:
+            raise LabError(f"the second site: {error}") from error
+        return True
+
+    wait_until(answers, "the second site answers", 60)
+
+
+def exists() -> bool:
+    return bool(run(["docker", "volume", "ls", "--quiet", "--filter", "name=^dbaas-platform_second-site$"]).strip())
+
+
 def furnish(account: str) -> None:
     """A bucket for one account, in which it can write and read, and nothing else."""
     administrator = connect(_ADMINISTRATOR, credentials(_ADMINISTRATOR)["secret"])
@@ -77,7 +96,7 @@ def credentials(account: str) -> dict[str, str]:
     """What somebody needs who writes there with this account."""
     identities = json.loads(_accounts_file().read_text())["identities"]
     (key,) = next(each["credentials"] for each in identities if each["name"] == account)
-    return {"id": key["accessKey"], "secret": key["secretKey"], "ca.crt": (_keys() / "ca.crt").read_text()}
+    return {"id": key["accessKey"], "secret": key["secretKey"], "ca.crt": authority().read_text()}
 
 
 def connect(account: str, secret: str) -> "S3Client":
@@ -89,7 +108,7 @@ def connect(account: str, secret: str) -> "S3Client":
         region_name="us-east-1",
         aws_access_key_id=account,
         aws_secret_access_key=secret,
-        verify=str(_keys() / "ca.crt"),
+        verify=str(authority()),
         config=config,
     )
 
@@ -102,9 +121,13 @@ def hang() -> None:
 
 def go_on() -> None:
     """If it hangs. Returns when the databases get there again."""
-    if run(["docker", "inspect", "--format={{.State.Paused}}", CONTAINER]).strip() == "true":
-        run(["docker", "unpause", CONTAINER])
+    _wake()
     wait_until(is_reachable, "the way to the second site is open again", 30)
+
+
+def _wake() -> None:
+    if run(["docker", "ps", "--quiet", "--filter=status=paused", f"--filter=name=^{CONTAINER}$"]).strip():
+        run(["docker", "unpause", CONTAINER])
 
 
 def is_reachable() -> bool:
@@ -176,6 +199,11 @@ def _policy(account: str) -> dict[str, object]:
 def _account(name: str, *, rights: Sequence[str]) -> dict[str, object]:
     key = {"accessKey": name, "secretKey": secrets.token_hex(20)}
     return {"name": name, "credentials": [key], "actions": list(rights)}
+
+
+def authority() -> Path:
+    """The certificate of the one who signs for it."""
+    return _keys() / "ca.crt"
 
 
 def _keys() -> Path:

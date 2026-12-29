@@ -15,6 +15,7 @@ from dbaas.orders import NotReadyError, Order, Orders
 from dbaas_lab import roles, second_site, servers, writers
 from dbaas_lab.customer import CONFIRMED
 from dbaas_lab.customers import SHOP, kubeconfig
+from dbaas_lab.rebuild import refuse_while_unfinished
 from dbaas_lab.shell import LabError, run, wait_until
 from dbaas_lab.verdict import Note, Verdict, verdict
 from dbaas_lab.writers import DATABASES, Writer
@@ -40,6 +41,7 @@ def drill(name: str) -> dict[str, Verdict]:
     """By engine, what the drill has shown."""
     if servers.running() != list(servers.NAMES):
         raise LabError("a drill needs all three servers: make up")
+    refuse_while_unfinished()
     this, started = DRILLS[name], time.monotonic()
 
     def say(text: str) -> None:

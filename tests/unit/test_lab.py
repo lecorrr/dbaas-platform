@@ -1,3 +1,4 @@
+import os
 import stat
 from pathlib import Path
 
@@ -6,7 +7,7 @@ import yaml
 
 from dbaas.core.model import IMAGES, SECOND_SITE_URL
 from dbaas_lab import images, second_site, servers
-from dbaas_lab.shell import ROOT
+from dbaas_lab.shell import ROOT, run
 
 
 def test_every_database_image_is_loaded_into_the_servers() -> None:
@@ -48,6 +49,45 @@ def test_what_an_interrupted_drill_has_left_asleep_is_woken_up(monkeypatch: pyte
         "docker unpause dbaas-second-site",
         "docker compose up --detach",
     ]
+
+
+def test_when_servers_are_deleted_the_second_site_stays(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Also what a rebuild has left that was stopped while a server read the copy."""
+    containers = {"server1": ["dbaas-server1", "dbaas-platform-server1-run-2f1b"], "server3": ["dbaas-server3"]}
+    volumes = ["dbaas-platform_server1", "dbaas-platform_server1-logs", "dbaas-platform_server3"]
+    deleted: list[str] = []
+
+    def run(command: list[str]) -> str:
+        match command:
+            case [
+                "docker",
+                "ps",
+                "--all",
+                "--quiet",
+                "--filter=label=com.docker.compose.project=dbaas-platform",
+                label,
+            ]:
+                service = label.removeprefix("--filter=label=com.docker.compose.service=")
+                return "\n".join(containers.get(service, []))
+            case ["docker", "volume", "ls", "--quiet", "--filter", "name=^dbaas-platform_server[123]"]:
+                return "\n".join(volumes)
+            case ["docker", "rm", "--force", *names] | ["docker", "volume", "rm", *names] if names:
+                deleted.extend(names)
+        return ""
+
+    monkeypatch.setattr(servers, "run", run)
+    assert servers.exist()
+    servers.lose()
+    assert deleted == [*containers["server1"], *containers["server3"], *volumes]
+    containers, volumes = {}, []
+    assert not servers.exist()
+    servers.lose()
+    assert len(deleted) == 6
+
+
+def test_a_secret_is_not_on_the_command_line() -> None:
+    """Every other user of this computer can read those."""
+    assert run(["sh", "-c", 'printf "$KEY in $HOME"'], secrets={"KEY": "secret"}) == f"secret in {os.environ['HOME']}"
 
 
 def test_a_power_cut_leaves_a_key_or_none_and_never_half_of_one(

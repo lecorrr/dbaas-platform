@@ -8,6 +8,7 @@ from collections.abc import Callable
 from dbaas_lab import images, servers
 from dbaas_lab.drills import DRILLS, drill
 from dbaas_lab.measurements import measure
+from dbaas_lab.rebuild import rebuild
 from dbaas_lab.shell import LabError
 from dbaas_lab.status import status
 from dbaas_lab.up import up
@@ -28,6 +29,10 @@ def main() -> None:
     drills.add_argument("name", nargs="?", choices=DRILLS, help="without a name: the list")
     measuring = commands.add_parser("measure", help="run all drills several times and write the README's table")
     measuring.add_argument("--times", type=int, default=3)
+    rebuilding = commands.add_parser(
+        "rebuild", help="after all servers are lost: everything again, from the second site"
+    )
+    rebuilding.add_argument("copy", nargs="?", help="of what Kubernetes knew; the newest one, if none is named")
     arguments = parser.parse_args()
     try:
         _run(arguments)
@@ -42,6 +47,7 @@ def _run(arguments: argparse.Namespace) -> None:
         "up": up,
         "drill": lambda: _drill(arguments.name),
         "measure": lambda: measure(arguments.times),
+        "rebuild": lambda: rebuild(arguments.copy),
     }
     if arguments.command == "drill" and arguments.name is None:
         _list_drills()

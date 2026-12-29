@@ -12,7 +12,7 @@ _OPEN = {"ca.crt", "tls.crt", "host", "port", "dbname", "user", "username", "id"
 
 
 def test_a_copy_has_the_orders_and_shows_no_password() -> None:
-    servers.on("server1", "k3s", "etcd-snapshot", "save")
+    snapshots.make()
     newest = snapshots.found()[0]
     account = second_site.credentials(second_site.PLATFORM)
     store = second_site.connect(account["id"], account["secret"])

@@ -80,6 +80,7 @@ def test_a_state_from_before_the_power_cut_does_not_count(monkeypatch: pytest.Mo
 
     monkeypatch.setattr(servers, "running", lambda: list(servers.NAMES))
     for module, name in [
+        (drills, "refuse_while_unfinished"),
         (drills, "order_databases"),
         (drills, "_check_primaries"),
         (drills, "_judge"),
@@ -104,6 +105,15 @@ def test_a_drill_needs_all_servers(monkeypatch: pytest.MonkeyPatch, tmp_path: Pa
     monkeypatch.setattr(servers, "STATE", tmp_path / "does not exist yet")
     monkeypatch.setattr(servers, "running", lambda: running)
     with pytest.raises(LabError, match="needs all three servers: make up"):
+        drills.drill("primary-dies")
+
+
+def test_there_is_no_drill_as_long_as_databases_are_missing(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    """It would order them, and then their names are taken."""
+    monkeypatch.setattr(servers, "STATE", tmp_path)
+    monkeypatch.setattr(servers, "running", lambda: list(servers.NAMES))
+    (tmp_path / "rebuild.json").write_text('{"snapshot": "etcd-snapshot-server1-1.zip", "lost": []}')
+    with pytest.raises(LabError, match="not all databases are back yet, and make rebuild goes on with that"):
         drills.drill("primary-dies")
 
 

@@ -1,8 +1,10 @@
 import json
+import time
 from datetime import datetime, timedelta
 from pathlib import Path
 
 import pytest
+from botocore.exceptions import EndpointConnectionError
 
 from dbaas_lab import certificates, second_site, servers
 
@@ -49,3 +51,29 @@ def test_a_certificate_that_ends_soon_is_replaced_and_the_store_reads_it(
 def test_a_backup_is_due_only_after_its_lock_has_ended() -> None:
     """The store looks once, and what is still locked then stays for ever."""
     assert second_site.KEPT_DAYS > second_site.LOCKED_DAYS
+
+
+def test_it_can_be_started_without_the_servers(commands: list[str], monkeypatch: pytest.MonkeyPatch) -> None:
+    second_site.prepare(["platform"])
+    commands.clear()
+
+    class Store:
+        def __init__(self) -> None:
+            self.is_up = False
+
+        def list_buckets(self) -> None:
+            if not self.is_up:
+                raise EndpointConnectionError(endpoint_url="https://10.79.0.20:8443")
+
+    def run(command: list[str], **_: float) -> str:
+        commands.append(" ".join(command))
+        return "0a1b2c3d\n" if "--filter=status=paused" in command else ""
+
+    store = Store()
+    monkeypatch.setattr(second_site, "run", run)
+    monkeypatch.setattr(second_site, "connect", lambda *_: store)
+    monkeypatch.setattr(time, "sleep", lambda _: setattr(store, "is_up", True))
+    second_site.start()
+    assert store.is_up
+    # An interrupted drill leaves it like that, and Docker does not start what is not off.
+    assert commands[1:] == ["docker unpause dbaas-second-site", "docker compose up --detach second-site"]

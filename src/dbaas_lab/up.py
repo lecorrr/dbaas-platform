@@ -4,18 +4,18 @@ from collections.abc import Mapping
 from typing import Any
 
 from dbaas.core.model import DATABASE_LABEL
-from dbaas_lab import customers, second_site, servers
-from dbaas_lab.install import check_computer, install, step
+from dbaas_lab import customers, rebuild, second_site, servers
+from dbaas_lab.install import admit_customers, check_computer, install, step
 from dbaas_lab.shell import wait_until
 
 
 def up() -> None:
     step("computer", check_computer)
     second_site.prepare([*customers.CUSTOMERS, second_site.PLATFORM])
+    rebuild.refuse_if_due()
     own = install(servers.start)
     step("databases", lambda: _wait_for_databases(own["archiver"]))
-    for customer in customers.CUSTOMERS:
-        step(customer, lambda customer=customer: customers.admit(customer))  # type: ignore[misc]
+    admit_customers()
 
 
 def _wait_for_databases(archiver_image: str) -> None:
