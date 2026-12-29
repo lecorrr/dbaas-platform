@@ -1,5 +1,6 @@
 """The Kubernetes API, as far as the platform needs it."""
 
+import asyncio
 import base64
 import os
 import ssl
@@ -17,6 +18,9 @@ _FIELD_MANAGER = "dbaas"
 _SERVICE_ACCOUNT = Path("/var/run/secrets/kubernetes.io/serviceaccount")
 # A dead API server does not refuse a connection, it stays silent.
 _TIMEOUT = httpx.Timeout(3.0, connect=1.0)
+# How often a request is sent that Kubernetes asks to send again, and the pause that it asks for.
+_TRIES = 5
+_PAUSE_SECONDS = 1
 
 
 class KubernetesError(Exception):
@@ -100,10 +104,19 @@ class Kubernetes:
         params: Mapping[str, str] | None = None,
     ) -> Manifest:
         headers = {"Content-Type": f"application/{content_type}"}
+        tries = 1
+        while True:
+            response = await self._send(method, path, json=body, headers=headers, params=params)
+            if response.status_code != httpx.codes.TOO_MANY_REQUESTS or tries == _TRIES:
+                return _answer(response)
+            # It has not looked at the request. It may have just started, or be learning what a database is.
+            await asyncio.sleep(_PAUSE_SECONDS)
+            tries += 1
+
+    async def _send(self, method: str, path: str, **request: Any) -> httpx.Response:
         for server in self._servers:
             try:
-                response = await self._http.request(method, server + path, json=body, headers=headers, params=params)
-                return _answer(response)
+                return await self._http.request(method, server + path, **request)
             except (httpx.ConnectError, httpx.ConnectTimeout):
                 # Nothing has reached it, so it is safe to ask another one the same.
                 continue

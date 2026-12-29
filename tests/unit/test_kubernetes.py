@@ -7,6 +7,7 @@ from typing import Any
 import httpx
 import pytest
 
+from dbaas import kubernetes
 from dbaas.kubernetes import ConfigError, ConflictError, Kubernetes, KubernetesError, NotFoundError, from_kubeconfig
 
 type Handler = Callable[[httpx.Request], httpx.Response]
@@ -55,6 +56,27 @@ def test_what_kubernetes_says_is_the_message(status: int, expected: type[Kuberne
 def test_an_answer_that_is_no_json_is_an_error() -> None:
     with pytest.raises(KubernetesError, match="502, and the answer is no JSON"):
         asyncio.run(api(lambda _: httpx.Response(502, text="<html>")).get("v1", "Pod", "shop", "carts-0"))
+
+
+@pytest.mark.parametrize(("busy", "tries"), [(2, 3), (99, 5)])
+def test_a_kubernetes_that_asks_for_a_moment_gets_one(monkeypatch: pytest.MonkeyPatch, busy: int, tries: int) -> None:
+    """It has not looked at the request. It says so when it has just started, or when the order form has changed."""
+    monkeypatch.setattr(kubernetes, "_PAUSE_SECONDS", 0)
+    answers = [httpx.Response(429, json={"message": "storage is (re)initializing"})] * busy
+    answers.append(httpx.Response(200, json={"metadata": {"name": "carts"}}))
+    sent = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        sent.append((request.method, request.content))
+        return answers[len(sent) - 1]
+
+    creation = api(handler).create({"apiVersion": "v1", "kind": "Secret", "metadata": {"namespace": "shop"}})
+    if busy < tries:
+        asyncio.run(creation)
+    else:
+        with pytest.raises(KubernetesError, match="initializing"):
+            asyncio.run(creation)
+    assert sent == [("POST", b'{"apiVersion":"v1","kind":"Secret","metadata":{"namespace":"shop"}}')] * tries
 
 
 def test_every_database_writes_under_a_name_of_its_own() -> None:
