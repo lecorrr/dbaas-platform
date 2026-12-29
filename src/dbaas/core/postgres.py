@@ -2,6 +2,8 @@
 
 from dbaas.core.model import DATABASE_LABEL, Database, Manifest, part_of
 
+_PROBE = {"periodSeconds": 3, "timeoutSeconds": 5, "failureThreshold": 3}
+
 
 def cluster(database: Database) -> Manifest:
     plan = database.plan
@@ -25,6 +27,16 @@ def cluster(database: Database) -> Manifest:
         # A server that has to stop does not wait for its clients to leave by themselves. A program that keeps its
         # connections open never does, and by default new ones are refused for three minutes meanwhile.
         "smartShutdownTimeout": 0,
+        # A replica may begin when the primary has not renewed its lease for this long, instead of 15 seconds. That is
+        # also how long Kubernetes has for ending a primary that hangs, before there is another one.
+        "primaryLease": {"leaseDurationSeconds": 8, "renewDeadlineSeconds": 6, "retryPeriodSeconds": 1},
+        # A server that hangs is noticed after three tries in 15 seconds, instead of 30. Both probes notice it at the
+        # same time: "readiness" starts the failover, and "liveness" ends the hanging server before the lease lets
+        # another one be promoted. By default it has half an hour to end by itself, and could wake up meanwhile.
+        "probes": {
+            "readiness": _PROBE,
+            "liveness": _PROBE | {"terminationGracePeriodSeconds": 2},
+        },
         # Each server asks the Kubernetes on its own computer. Otherwise the death of another computer could take the
         # lease away from a primary that is well, because it was just talking to the Kubernetes there.
         "env": [

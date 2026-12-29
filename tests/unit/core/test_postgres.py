@@ -75,8 +75,24 @@ def test_a_server_that_has_to_stop_does_not_wait_for_its_clients() -> None:
     assert cluster(ORDERS)["spec"]["smartShutdownTimeout"] == 0
 
 
-def test_a_server_does_not_depend_on_the_kubernetes_of_another_computer() -> None:
-    assert cluster(ORDERS)["spec"]["env"] == [
+def test_a_primary_that_is_well_keeps_its_lease_when_another_computer_dies() -> None:
+    spec = cluster(ORDERS)["spec"]
+    # Longer than an election in etcd, which takes 2 seconds with the settings in lab/k3s.yaml.
+    assert spec["primaryLease"] == {"leaseDurationSeconds": 8, "renewDeadlineSeconds": 6, "retryPeriodSeconds": 1}
+    assert spec["env"] == [
         {"name": "KUBERNETES_SERVICE_HOST", "valueFrom": {"fieldRef": {"fieldPath": "status.hostIP"}}},
         {"name": "KUBERNETES_SERVICE_PORT", "value": "6443"},
     ]
+
+
+def test_a_server_that_hangs_is_gone_before_another_one_is_promoted() -> None:
+    spec = cluster(ORDERS)["spec"]
+    readiness, liveness = spec["probes"]["readiness"], spec["probes"]["liveness"]
+    # Each probe gets no answer until its timeout, and the next one starts at once.
+    promoted = (
+        readiness["failureThreshold"] * readiness["timeoutSeconds"] + spec["primaryLease"]["leaseDurationSeconds"]
+    )
+    # The two probes do not start together, so one of them may be a period late.
+    late = liveness["periodSeconds"]
+    ended = late + liveness["failureThreshold"] * liveness["timeoutSeconds"] + liveness["terminationGracePeriodSeconds"]
+    assert ended < promoted
