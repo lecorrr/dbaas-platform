@@ -1,13 +1,14 @@
-"""Customers of the lab, and the file with which each of them orders."""
+"""Customers of the lab, the file with which each of them orders, and the pods in which their programs run."""
 
 import base64
 import json
 import time
+from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
 from dbaas.core.model import CUSTOMER_LABEL
-from dbaas_lab import servers
+from dbaas_lab import images, servers
 from dbaas_lab.shell import LabError
 
 SHOP, CLINIC = "shop", "clinic"
@@ -27,6 +28,36 @@ def admit(customer: str) -> None:
     file = kubeconfig(customer)
     file.touch(mode=0o600)
     file.write_text(json.dumps(_config(customer, token), indent=2) + "\n")
+
+
+def program(customer: str, name: str, arguments: Sequence[str]) -> dict[str, Any]:
+    """A pod with a program in Python. Customers may not start any, so the lab does it for them."""
+    return {
+        "apiVersion": "v1",
+        "kind": "Pod",
+        "metadata": {"namespace": customer, "name": name},
+        "spec": {
+            "terminationGracePeriodSeconds": 1,
+            "automountServiceAccountToken": False,
+            "enableServiceLinks": False,
+            # By default a question to a dead DNS server is asked again after five seconds.
+            "dnsConfig": {"options": [{"name": "timeout", "value": "1"}, {"name": "attempts", "value": "3"}]},
+            "securityContext": {"runAsNonRoot": True, "seccompProfile": {"type": "RuntimeDefault"}},
+            "containers": [
+                {
+                    "name": "program",
+                    "image": images.built("customer"),
+                    "args": ["python", *arguments],
+                    "resources": {"requests": {"cpu": "50m", "memory": "64Mi"}, "limits": {"memory": "64Mi"}},
+                    "securityContext": {
+                        "allowPrivilegeEscalation": False,
+                        "readOnlyRootFilesystem": True,
+                        "capabilities": {"drop": ["ALL"]},
+                    },
+                }
+            ],
+        },
+    }
 
 
 def _token(customer: str) -> str:

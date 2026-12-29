@@ -60,11 +60,15 @@ services:
       - server3-network:/var/lib/cni
       - server3-logs:/var/log
 
-  # Not a server. "make up" builds this image and loads it into the servers.
+  # Not servers. "make up" builds these images and loads them into the servers.
   operator:
     profiles: [build]
     image: dbaas-platform/operator
     build: {target: operator}
+  customer:
+    profiles: [build]
+    image: dbaas-platform/customer
+    build: {target: customer}
 
 networks:
   servers:

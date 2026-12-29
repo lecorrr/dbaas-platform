@@ -7,7 +7,7 @@ from importlib.metadata import version
 from dbaas_lab import servers
 from dbaas_lab.shell import ROOT, LabError, pipe, run
 
-OWN = ("operator",)
+OWN = ("operator", "customer")
 _PINNED = re.compile(r"(?P<image>[^:@\s]+:[^@\s]+)@(?P<digest>sha256:[0-9a-f]{64})")
 # On every image in a server: what Docker calls it here. The name alone does not say whether it is still the same one.
 _ID = "dbaas.internal/id"
