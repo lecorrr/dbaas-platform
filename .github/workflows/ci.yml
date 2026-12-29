@@ -42,7 +42,7 @@ jobs:
 
   lab:
     needs: check
-    # The three servers may take 9 GiB. A public repository gets runners with 16 GiB, and a private one only with 8.
+    # The lab may take 9.5 GiB. A public repository gets runners with 16 GiB, and a private one only with 8.
     if: ${{ !github.event.repository.private }}
     name: lab (${{ matrix.part }})
     runs-on: ubuntu-24.04
@@ -84,6 +84,11 @@ jobs:
           version: ${{ env.UV_VERSION }}
           enable-cache: true
       - run: uv sync --locked
+      # A runner comes with some 20 GB of tools for other languages, and the lab asks for 16 GB of free disk.
+      - name: Make room
+        run: |
+          sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc
+          df --human-readable /
       - name: Build the lab from nothing
         run: make up
       - run: ${{ matrix.commands }}
