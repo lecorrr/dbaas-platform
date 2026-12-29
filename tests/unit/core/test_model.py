@@ -1,9 +1,9 @@
 import base64
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import pytest
-from unit.core.examples import database
+from unit.core.examples import NOON, database
 
 from dbaas.core.model import (
     IMAGES,
@@ -11,6 +11,7 @@ from dbaas.core.model import (
     Engine,
     InvalidDatabaseError,
     Manifest,
+    Origin,
     Role,
     Unscheduled,
     newest_version,
@@ -33,6 +34,12 @@ def test_an_order_is_read_as_it_was_written() -> None:
     assert parse_database(order(plan="medium", highlyAvailable=False)) == database(
         plan=PLANS["medium"], highly_available=False
     )
+
+
+def test_an_order_says_what_to_begin_with() -> None:
+    assert parse_database(order(restoreFrom={"archive": "carts-0a1b2c3d"})).origin == Origin("carts-0a1b2c3d")
+    origin = parse_database(order(restoreFrom={"archive": "carts-0a1b2c3d", "time": "2026-12-01T12:00:07Z"})).origin
+    assert origin == Origin("carts-0a1b2c3d", NOON + timedelta(seconds=7))
 
 
 @pytest.mark.parametrize(

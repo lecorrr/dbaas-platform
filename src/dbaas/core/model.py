@@ -58,6 +58,15 @@ def newest_version(engine: Engine) -> str:
 
 
 @dataclass(frozen=True)
+class Origin:
+    """What a database begins with if it does not begin empty."""
+
+    archive: str
+    # Everything until the end of this second. None is for everything that the second site has.
+    moment: datetime | None = None
+
+
+@dataclass(frozen=True)
 class Database:
     customer: str
     name: str
@@ -67,6 +76,7 @@ class Database:
     version: str
     plan: Plan
     highly_available: bool
+    origin: Origin | None = None
 
     @property
     def servers(self) -> int:
@@ -124,7 +134,12 @@ def parse_database(manifest: Mapping[str, Any]) -> Database:
         version=version,
         plan=plan,
         highly_available=spec["highlyAvailable"],
+        origin=_parse_origin(spec["restoreFrom"]) if "restoreFrom" in spec else None,
     )
+
+
+def _parse_origin(spec: Mapping[str, str]) -> Origin:
+    return Origin(spec["archive"], datetime.fromisoformat(spec["time"]) if "time" in spec else None)
 
 
 def password_in(secret: Mapping[str, Any]) -> str:
