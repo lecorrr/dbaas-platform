@@ -4,8 +4,9 @@ from collections.abc import Mapping, Sequence
 from datetime import UTC, datetime
 from typing import Any
 
+from dbaas.core import check, postgres
 from dbaas.core.archive import Archive, NotRestorableError, Range, range_with
-from dbaas.core.model import Manifest
+from dbaas.core.model import Database, Manifest
 from dbaas.core.postgres import BACKUP_PLUGIN, STORE_FOR_RESTORES
 from dbaas.core.postgres_log import BaseBackup, timeline_of
 
@@ -16,9 +17,13 @@ _PARTS = ("bootstrap", "externalClusters")
 def beginning(archive: Archive, base_backups: Sequence[BaseBackup], moment: datetime | None) -> Manifest:
     """Everything until the end of this second. Without one it is everything that has arrived."""
     span = range_with(archive, moment)
+    return _recovery(archive, None if moment is None else _target(span, base_backups, moment))
+
+
+def _recovery(archive: Archive, target: Manifest | None) -> Manifest:
     recovery: Manifest = {"source": _ORIGIN, "database": "app", "owner": "app"}
-    if moment is not None:
-        recovery["recoveryTarget"] = _target(span, base_backups, moment)
+    if target:
+        recovery["recoveryTarget"] = target
     parameters = {"barmanObjectName": STORE_FOR_RESTORES, "serverName": archive.name}
     return {
         "bootstrap": {"recovery": recovery},
@@ -49,3 +54,40 @@ def _target(span: Range, base_backups: Sequence[BaseBackup], moment: datetime) -
         # Nobody has written since, and so there is nothing with a later time.
         return target | {"targetLSN": span.lsn}
     return target | {"targetTime": f"{moment.astimezone(UTC):%Y-%m-%d %H:%M:%S}.999999+00"}
+
+
+def scratch_database(archive: Archive) -> Database:
+    """The one that a check makes and throws away."""
+    return Database(
+        customer=archive.customer,
+        name=check.scratch_metadata(archive)["name"],
+        uid=archive.uid,
+        generation=0,
+        engine=archive.engine,
+        version=archive.version,
+        plan=archive.plan,
+        highly_available=False,
+    )
+
+
+def scratch(archive: Archive, begins_with: BaseBackup, until: BaseBackup) -> Manifest:
+    """It has all that there was when the second base backup was complete."""
+    metadata = check.scratch_metadata(archive)
+    target = {"backupID": begins_with.id, "targetTLI": str(timeline_of(until.file)), "targetLSN": until.end}
+    spec = postgres.cluster(scratch_database(archive), _recovery(archive, target))["spec"]
+    # What it writes itself goes nowhere.
+    del spec["plugins"]
+    spec |= {"inheritedMetadata": {"labels": metadata["labels"]}, "priorityClassName": check.PRIORITY_CLASS}
+    (role,) = spec["managed"]["roles"]
+    # Here the platform may read everything, and only here.
+    role |= {"inRoles": [*role["inRoles"], "pg_read_all_data"], "bypassrls": True}
+    return {"apiVersion": postgres.CLUSTER_API_VERSION, "kind": "Cluster", "metadata": metadata, "spec": spec}
+
+
+def scratch_secret(archive: Archive, cluster: Mapping[str, Any], password: str) -> Manifest:
+    """It goes together with this cluster."""
+    secret = postgres.platform_secret(scratch_database(archive), password)
+    names = {"apiVersion": cluster["apiVersion"], "kind": cluster["kind"], "name": cluster["metadata"]["name"]}
+    owner = names | {"uid": cluster["metadata"]["uid"], "blockOwnerDeletion": True}
+    metadata = {"namespace": archive.customer, "name": secret["metadata"]["name"], "ownerReferences": [owner]}
+    return secret | {"metadata": metadata}

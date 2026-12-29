@@ -6,12 +6,13 @@ from datetime import datetime, timedelta
 import pytest
 from hypothesis import given
 from hypothesis import strategies as st
-from unit.core.examples import NOON, archive, database
+from unit.core.examples import NOON, archive, database, identity
 
 from dbaas.core.archive import Archive, NotRestorableError, NotYetError, Range, new_archive, parse_archive, status_of
 from dbaas.core.model import Engine, Manifest
+from dbaas.core.postgres import cluster
 from dbaas.core.postgres_log import BaseBackup, LogState, Mark, extended, silence
-from dbaas.core.postgres_restore import beginning, beginning_of
+from dbaas.core.postgres_restore import beginning, beginning_of, scratch, scratch_database, scratch_secret
 
 SECOND = timedelta(seconds=1)
 ORDERS = database(name="orders", engine=Engine.POSTGRESQL, version="18", uid="0a1b2c3d-4e5f")
@@ -180,3 +181,54 @@ def test_what_a_database_has_begun_with_stays_as_it_is() -> None:
     recovery: Manifest = {"bootstrap": {"recovery": {"source": "origin"}}, "externalClusters": [{"name": "origin"}]}
     assert beginning_of({"spec": {"instances": 3, **recovery}}) == recovery
     assert beginning_of({"spec": {"instances": 3, "bootstrap": {"initdb": {}}}}) == {"bootstrap": {"initdb": {}}}
+
+
+def test_a_check_restores_both_ways_until_the_newest_base_backup_was_complete() -> None:
+    former = BaseBackup("one", NOON, NOON, file(7), "0/7000100", id="former")
+    newest = BaseBackup("two", NOON, NOON, file(9), "0/9000100", id="newest")
+    for begins_with in (former, newest):
+        spec = scratch(archive(), begins_with, newest)["spec"]
+        assert spec["bootstrap"]["recovery"]["recoveryTarget"] == {
+            "backupID": begins_with.id,
+            "targetTLI": "3",
+            "targetLSN": "0/9000100",
+        }
+        (origin,) = spec["externalClusters"]
+        assert origin["plugin"]["parameters"]["serverName"] == "orders-0a1b2c3d"
+
+
+def test_what_a_check_makes_writes_nothing_to_the_second_site_and_is_the_first_that_has_to_go() -> None:
+    backup = BaseBackup("one", NOON, NOON, file(7), "0/7000100", id="one")
+    cluster = scratch(archive(), backup, backup)
+    assert (cluster["kind"], cluster["metadata"]["name"]) == ("Cluster", "check-uid-9")
+    assert "plugins" not in cluster["spec"]
+    assert cluster["spec"]["instances"] == 1
+    assert cluster["spec"]["priorityClassName"] == "dbaas-check"
+    # The restore runs in a pod of its own. Both are found by this.
+    assert cluster["spec"]["inheritedMetadata"] == {"labels": {"dbaas.internal/check": "orders-0a1b2c3d"}}
+
+
+def test_only_in_a_restored_database_the_platform_may_read_what_customers_have_written() -> None:
+    backup = BaseBackup("one", NOON, NOON, file(7), "0/7000100", id="one")
+    (reader,) = scratch(archive(), backup, backup)["spec"]["managed"]["roles"]
+    assert "pg_read_all_data" in reader["inRoles"]
+    assert reader["bypassrls"] is True
+    (usual,) = cluster(ORDERS, {})["spec"]["managed"]["roles"]
+    assert "pg_read_all_data" not in usual["inRoles"]
+    assert "bypassrls" not in usual
+
+
+def test_the_password_of_a_restored_database_goes_with_it() -> None:
+    backup = BaseBackup("one", NOON, NOON, file(7), "0/7000100", id="one")
+    created = scratch(archive(), backup, backup)
+    created["metadata"]["uid"] = "uid-of-the-cluster"
+    secret = scratch_secret(archive(), created, "ours")
+    assert secret["stringData"] == {"username": "dbaas_platform", "password": "ours"}
+    assert identity(secret) == "v1 Secret shop/check-uid-9-platform"
+    (reader,) = created["spec"]["managed"]["roles"]
+    assert reader["passwordSecret"] == {"name": secret["metadata"]["name"]}
+    (owner,) = secret["metadata"]["ownerReferences"]
+    assert (owner["kind"], owner["name"], owner["uid"]) == ("Cluster", "check-uid-9", "uid-of-the-cluster")
+    # Nobody who looks for the databases of a customer finds any of this.
+    assert "labels" not in secret["metadata"]
+    assert scratch_database(archive()).address == "check-uid-9-rw.shop.svc"

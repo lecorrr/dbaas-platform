@@ -10,6 +10,7 @@ from dbaas.core.model import (
     Database,
     Manifest,
     Origin,
+    Plan,
     Pod,
     Role,
     part_of,
@@ -24,7 +25,25 @@ CUSTOMER_USER = "customer"
 _UID, _GID = 999, 1000
 # The environment variable with which the programs in a pod know which server this is.
 _SERVER = {"name": "SERVER", "valueFrom": {"fieldRef": {"fieldPath": "metadata.name"}}}
-_NO_RIGHTS = {"allowPrivilegeEscalation": False, "readOnlyRootFilesystem": True, "capabilities": {"drop": ["ALL"]}}
+NO_RIGHTS = {"allowPrivilegeEscalation": False, "readOnlyRootFilesystem": True, "capabilities": {"drop": ["ALL"]}}
+# For every pod with a Redis in it. None of them needs Kubernetes.
+POD = {
+    "automountServiceAccountToken": False,
+    "enableServiceLinks": False,
+    "securityContext": {
+        "runAsNonRoot": True,
+        "runAsUser": _UID,
+        "runAsGroup": _GID,
+        "fsGroup": _GID,
+        "seccompProfile": {"type": "RuntimeDefault"},
+    },
+}
+RUN_VOLUME = {"name": "run", "emptyDir": {"medium": "Memory", "sizeLimit": "1Mi"}}
+# Without this key there are no backups, but there is a database.
+SECOND_SITE_VOLUME = {
+    "name": "second-site",
+    "secret": {"secretName": SECOND_SITE, "defaultMode": 0o440, "optional": True},
+}
 
 
 def servers(database: Database) -> list[str]:
@@ -161,16 +180,7 @@ def _stateful_set(database: Database, addresses: Sequence[str], archiver_image: 
     containers = [_container(database, "redis", addresses), _archiver(database, archiver_image)]
     if database.highly_available:
         containers.insert(1, _container(database, "sentinel", addresses))
-    pod = {
-        "automountServiceAccountToken": False,
-        "enableServiceLinks": False,
-        "securityContext": {
-            "runAsNonRoot": True,
-            "runAsUser": _UID,
-            "runAsGroup": _GID,
-            "fsGroup": _GID,
-            "seccompProfile": {"type": "RuntimeDefault"},
-        },
+    pod = POD | {
         "affinity": {
             "podAntiAffinity": {
                 "requiredDuringSchedulingIgnoredDuringExecution": [
@@ -181,11 +191,10 @@ def _stateful_set(database: Database, addresses: Sequence[str], archiver_image: 
         "initContainers": [_restorer(database, database.origin, archiver_image)] if database.origin else [],
         "containers": containers,
         "volumes": [
-            {"name": "run", "emptyDir": {"medium": "Memory", "sizeLimit": "1Mi"}},
+            RUN_VOLUME,
             {"name": "platform", "projected": {"sources": _platform_files(database)}},
             {"name": "secrets", "projected": {"defaultMode": 0o440, "sources": _passwords(database)}},
-            # Without this key there are no backups, but there is a database.
-            {"name": "second-site", "secret": {"secretName": SECOND_SITE, "defaultMode": 0o440, "optional": True}},
+            SECOND_SITE_VOLUME,
         ],
     }
     return part_of(database, "apps/v1", "StatefulSet", database.name) | {
@@ -212,7 +221,7 @@ def _stateful_set(database: Database, addresses: Sequence[str], archiver_image: 
 
 
 def _container(database: Database, name: str, addresses: Sequence[str]) -> Manifest:
-    resources = _of_redis(database) if name == "redis" else {"cpu": "50m", "memory": "32Mi"}
+    resources = resources_of_redis(database.plan) if name == "redis" else {"cpu": "50m", "memory": "32Mi"}
     container: Manifest = {
         "name": name,
         "image": database.image,
@@ -220,7 +229,7 @@ def _container(database: Database, name: str, addresses: Sequence[str]) -> Manif
         "env": [_SERVER, {"name": "SERVERS", "value": " ".join(addresses)}],
         "ports": [{"containerPort": REDIS_PORT if name == "redis" else SENTINEL_PORT}],
         "resources": {"requests": resources, "limits": resources},
-        "securityContext": _NO_RIGHTS,
+        "securityContext": NO_RIGHTS,
         "volumeMounts": [
             {"name": "data", "mountPath": "/data"},
             {"name": "platform", "mountPath": "/platform"},
@@ -256,7 +265,7 @@ def _archiver(database: Database, image: str) -> Manifest:
         "env": [_SERVER, *({"name": name, "value": value} for name, value in settings.items())],
         "ports": [{"containerPort": ARCHIVER_PORT}],
         "resources": {"requests": resources, "limits": resources},
-        "securityContext": _NO_RIGHTS,
+        "securityContext": NO_RIGHTS,
         "livenessProbe": {
             "httpGet": {"path": "/", "port": ARCHIVER_PORT},
             "initialDelaySeconds": 30,
@@ -277,14 +286,14 @@ def _restorer(database: Database, origin: Origin, image: str) -> Manifest:
     if origin.moment:
         settings["RESTORE_UNTIL"] = origin.moment.isoformat()
     # Redis is not there yet, so the pod does not need more for it.
-    resources = _of_redis(database)
+    resources = resources_of_redis(database.plan)
     return {
         "name": "restore",
         "image": image,
         "command": ["python", "-m", "dbaas_archiver.restore"],
         "env": [_SERVER, *({"name": name, "value": value} for name, value in settings.items())],
         "resources": {"requests": resources, "limits": resources},
-        "securityContext": _NO_RIGHTS,
+        "securityContext": NO_RIGHTS,
         "volumeMounts": [
             {"name": "data", "mountPath": "/data"},
             {"name": "platform", "mountPath": "/platform"},
@@ -293,8 +302,8 @@ def _restorer(database: Database, origin: Origin, image: str) -> Manifest:
     }
 
 
-def _of_redis(database: Database) -> dict[str, str]:
-    return {"cpu": f"{database.plan.cpu_millis}m", "memory": f"{database.plan.memory_mib}Mi"}
+def resources_of_redis(plan: Plan) -> dict[str, str]:
+    return {"cpu": f"{plan.cpu_millis}m", "memory": f"{plan.memory_mib}Mi"}
 
 
 def _platform_files(database: Database) -> list[Manifest]:
