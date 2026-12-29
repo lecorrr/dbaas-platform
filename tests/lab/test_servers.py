@@ -2,7 +2,7 @@
 
 import json
 
-from dbaas_lab import servers
+from dbaas_lab import roles, servers
 from dbaas_lab.customers import SHOP
 from dbaas_lab.shell import run, wait_until
 
@@ -25,6 +25,39 @@ def test_a_replica_that_does_not_follow_the_primary_is_not_counted() -> None:
     finally:
         servers.on(server, "iptables", "--table=raw", "--delete=PREROUTING", *to_postgres, "--jump=DROP")
     wait_until(lambda: orders() == ("Ready", "3 of 3 servers ready"), f"{name} follows again", 90)
+
+
+def test_a_replica_cannot_take_over_before_its_copy_of_the_primary_is_on_its_disk() -> None:
+    """Until then its files are from before the copy. After a power cut the others would get those from it."""
+    primary = roles.primary("carts")
+    replica = next(pod for pod in sorted(roles.servers_of("carts")) if pod != primary)
+
+    def said() -> dict[str, str]:
+        lines = roles.redis_cli(replica, "--raw", "info", "replication", "persistence").splitlines()
+        return dict(line.strip().split(":", 1) for line in lines if ":" in line)
+
+    def phase() -> str:
+        return str(servers.read("database", "carts", f"--namespace={SHOP}")["status"]["phase"])
+
+    for number in range(100):
+        roles.redis_cli(primary, "set", f"to-copy:{number}", "x", "ex", "300")
+    microseconds = 20_000_000 // int(roles.redis_cli(primary, "--raw", "dbsize"))
+    roles.redis_cli(replica, "config", "set", "rdb-key-save-delay", str(microseconds))
+    try:
+        address, port = said()["master_host"], said()["master_port"]
+        roles.redis_cli(replica, "replicaof", "no", "one")
+        roles.redis_cli(replica, "replicaof", address, port)
+        wait_until(lambda: said()["slave_priority"] == "0", f"{replica} may not take over", 10)
+        wait_until(lambda: phase() == "Degraded", "the platform counts one server less", 15)
+        # Its snapshot takes 20 seconds.
+        at_that_time = said()
+        assert at_that_time["master_link_status"] == "up"
+        assert (at_that_time["aof_rewrite_in_progress"], at_that_time["slave_priority"]) == ("1", "0")
+    finally:
+        roles.redis_cli(replica, "config", "set", "rdb-key-save-delay", "0")
+    wait_until(lambda: said()["slave_priority"] == "100", f"{replica} may take over again", 60)
+    assert said()["aof_rewrite_in_progress"] == "0"
+    wait_until(lambda: phase() == "Ready", "all three count", 30)
 
 
 def test_kubernetes_has_read_our_settings_on_every_server() -> None:

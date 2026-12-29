@@ -33,6 +33,10 @@ votes() {
   wait
 }
 
+# After a full copy from the primary Redis makes a new snapshot, and writes its log into this file until that is there.
+# Until then its disk has what was on it before the copy.
+unfinished=/data/appendonlydir/temp-appendonly.aof.incr
+
 # Says why the server is waiting, once for each reason.
 waiting() {
   if [ "$1" != "${reason:-}" ]; then

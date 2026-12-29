@@ -51,13 +51,16 @@ docker exec -it dbaas-server2 kubectl exec -it carts-1 -n shop -c redis -- sh
 export REDISCLI_AUTH=$(cat /secrets/platform)
 redis-cli --user platform dbsize
 grep -a '^#TS' /data/appendonlydir/*.incr.aof | tail -n 1
-redis-cli --user platform config set replica-priority 100
+redis-cli --user platform config set replica-priority 1
 ```
 
-The second number is the time of its last write, in seconds since 1970. The last line is the decision. The sentinels
-vote every half minute, and after the next vote customers can write again. PostgreSQL needs nobody here: it knows for
-every server up to where it has the log, and went on by itself with two of three. Only when the power goes in the middle
-of a planned move does it wait for the server that was about to take over.
+The second number is the time of its last write, in seconds since 1970. The last line is the decision, and it holds for
+a minute. The sentinels vote every half minute, and after the next vote customers can write again. It is the same if the
+primary does come back, but says in its log that it was stopped before it had everything of the others on its disk. That
+one has less than they have.
+
+PostgreSQL needs nobody here: it knows for every server up to where it has the log, and went on by itself with two of
+three. Only when the power goes in the middle of a planned move does it wait for the server that was about to take over.
 
 **The disk of a PostgreSQL server is broken**, and the server itself is not. It cannot start, and CloudNativePG does not
 throw a disk away by itself. If two others work, delete the broken one, and it comes back as a copy of the primary:

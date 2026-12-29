@@ -1,5 +1,5 @@
 #!/bin/sh
-# Starts Sentinel, and does two things beside it that Sentinel does not do by itself.
+# Starts Sentinel, and does three things beside it that Sentinel does not do by itself.
 set -eu
 # shellcheck source=src/dbaas/pod/common.sh
 . /platform/common.sh
@@ -21,6 +21,9 @@ stop_primary_when_cut_off() {
   fi
   if [ "$seen" -eq 2 ]; then
     echo "stopping Redis: it is the primary, and this server is cut off from the others"
+  fi
+  # Redis refuses while its disk has less than its memory, and is asked again until it does.
+  if [ "$seen" -ge 2 ]; then
     ask_here 6379 shutdown nosave now
   fi
 }
@@ -58,14 +61,61 @@ ask_for_votes_more_often() {
   fi
 }
 
+# Sentinel never chooses a replica with priority 0. Every replica has that until all that the primary has is in its
+# memory and also on its disk. If one took over earlier and then all servers lost their power, it would come back with
+# what it had before the copy, and the others would copy that from it.
+#
+# INFO does not tell the first snapshot after a copy from an ordinary one, in which the old files are still good. But an
+# ordinary one must change nothing: all replicas make theirs at the same time, and nobody could take over just then.
+#
+# A replica that has not seen the primary since it started may miss writes, and Sentinel would not notice. A person may
+# know better, and a planned move needs a certain server. So any other number than 0 and 100 is somebody's choice, and
+# holds for a minute. If it stayed, Sentinel would go on preferring that server, even to one that has more.
+allow_promotion_once_all_is_on_the_disk() {
+  if [ -z "$info" ]; then
+    return
+  fi
+  first_snapshot=0
+  if [ -e "$unfinished" ]; then
+    first_snapshot=1
+  fi
+  read -r now wanted <<EOF
+$(echo "$info" | awk -F: -v first_snapshot="$first_snapshot" -v before="$priority" -v looks="$chosen_for" '
+    {is[$1] = $2}
+    END {
+      # A primary does not say which one it has.
+      now = is["role"] == "slave" ? is["slave_priority"] : before
+      chosen = now != 0 && now != 100 && looks < 60
+      if (is["role"] != "slave") wanted = 100
+      else if (is["master_link_status"] != "up" && is["master_link_down_since_seconds"] < 0) wanted = chosen ? now : 0
+      else if (first_snapshot || !is["aof_enabled"]) wanted = 0
+      else if (is["aof_rewrite_scheduled"] || is["master_sync_in_progress"]) wanted = 0
+      else if (is["aof_rewrite_in_progress"] || chosen) wanted = now
+      else wanted = 100
+      print now, wanted
+    }')
+EOF
+  if [ "$now" != "$wanted" ]; then
+    ask_here 6379 config set replica-priority "$wanted" >/dev/null
+  fi
+  priority=$wanted
+  case "$wanted" in
+    0 | 100) chosen_for=0 ;;
+    *) chosen_for=$((chosen_for + 1)) ;;
+  esac
+}
+
 watch() {
   seen=0
   was_there=no
   agreed=""
+  priority=unknown
+  chosen_for=0
   while true; do
-    info=$(ask_here 6379 info server replication)
+    info=$(ask_here 6379 info server replication persistence)
     stop_primary_when_cut_off
     ask_for_votes_more_often
+    allow_promotion_once_all_is_on_the_disk
     sleep 1
   done
 }

@@ -21,15 +21,28 @@ ADDRESSES = ("10.0.0.1", "10.0.0.2", "10.0.0.3")
 FIRST, SECOND, THIRD = ADDRESSES
 
 PRIMARY = "role:master\r\n"
-IN_SYNC = "role:slave\r\nmaster_link_status:up\r\n"
-LOST_ITS_PRIMARY = "role:slave\r\nmaster_link_status:down\r\nmaster_link_down_since_seconds:4\r\n"
-RESTARTED_WITHOUT_PRIMARY = "role:slave\r\nmaster_link_status:down\r\nmaster_link_down_since_seconds:-1\r\n"
+
+
+def replica(link: str = "up", down_since: int | None = None, priority: int = 100, **persistence: int) -> str:
+    """What it says about itself, as far as somebody looks at it."""
+    fields: dict[str, object] = {"role": "slave", "master_link_status": link, "master_sync_in_progress": 0}
+    if down_since is not None:
+        fields["master_link_down_since_seconds"] = down_since
+    fields |= {"slave_priority": priority, "aof_enabled": 1, "aof_rewrite_in_progress": 0, "aof_rewrite_scheduled": 0}
+    return "".join(f"{name}:{value}\r\n" for name, value in (fields | persistence).items())
+
+
+IN_SYNC = replica()
+LOST_ITS_PRIMARY = replica("down", 4)
+RESTARTED_WITHOUT_PRIMARY = replica("down", -1, priority=0)
+# Its log is written here, until the first snapshot after a full copy is complete.
+UNFINISHED = "appendonlydir/temp-appendonly.aof.incr"
 
 # Answers from a folder. An address without a file there is a dead server. Some answers are for one look only: before
 # the first sleep, after it, and so on. What somebody sets is written down.
 REDIS_CLI = """#!/bin/sh
 while [ "$1" != -h ]; do shift; done
-[ "$5 $6" != "sentinel set" ] || { echo "$7 $8 $9" >>"$ANSWERS/settings"; echo OK; exit; }
+case "$5 $6" in *" set") echo "$7 $8 $9" >>"$ANSWERS/settings"; echo OK; exit ;; esac
 for file in "$ANSWERS/$2-$4-$5.$(cat "$ANSWERS/slept")" "$ANSWERS/$2-$4-$5"; do
   [ -e "$file" ] && exec cat "$file"
 done
@@ -323,6 +336,15 @@ def test_a_primary_that_is_cut_off_stops(server: Server, info: str, clients: str
 CUT_OFF = (followed_by(), OWN + SILENT)
 
 
+def test_a_primary_that_is_cut_off_is_told_to_stop_until_it_does(server: Server) -> None:
+    """Redis refuses for as long as its first snapshot after a full copy is not complete."""
+    server.looks = [CUT_OFF] * 4
+    server.remembered = "sentinel monitor carts 10.0.0.1 6379 2\n"
+    said = server.run("sentinel.sh")
+    assert said.count("(Redis stops)") == 3
+    assert said.count("stopping Redis: ") == 1
+
+
 @pytest.mark.parametrize(
     "then",
     [(followed_by(), OWN + SECOND_ONE), (followed_by(0), OWN + SILENT), (UP + IN_SYNC, OWN)],
@@ -358,7 +380,82 @@ def test_a_sentinel_that_saw_the_primary_go_asks_for_votes_more_often(
     server.looks = [(each, "") for each in looks]
     server.remembered = "sentinel monitor carts 10.0.0.1 6379 2\n"
     server.run("sentinel.sh")
-    assert server.settings == settings
+    assert [each for each in server.settings if "failover-timeout" in each] == settings
+
+
+MAY_NOT, MAY = "replica-priority 0 ", "replica-priority 100 "
+CHOSEN, PREFERRED = replica("down", -1, priority=1), replica(priority=1)
+
+
+@pytest.mark.parametrize(
+    ("looks", "settings"),
+    [
+        (
+            [
+                replica("down", -1, 0),
+                replica("down", -1, 0, master_sync_in_progress=1),
+                replica(priority=0, aof_rewrite_in_progress=1),
+                replica(priority=0),
+                replica(),
+            ],
+            [MAY],
+        ),
+        ([replica(priority=0, aof_rewrite_scheduled=1), replica("down", 1, 0, aof_rewrite_scheduled=1)], []),
+        ([replica("down", 1, 0, aof_rewrite_in_progress=1), replica("down", 3, 0)], [MAY]),
+        ([PRIMARY, PRIMARY, replica("down", -1), replica(priority=0)], [MAY, MAY_NOT, MAY]),
+        ([PRIMARY, replica(aof_rewrite_scheduled=1), replica(priority=0)], [MAY, MAY_NOT, MAY]),
+        ([replica("down", 2, master_sync_in_progress=1)], [MAY_NOT]),
+        ([replica("down", 2, aof_enabled=0)], [MAY_NOT]),
+        ([IN_SYNC, replica(aof_rewrite_in_progress=1), LOST_ITS_PRIMARY], []),
+        ([replica("down", -1, 0), CHOSEN, CHOSEN, PRIMARY, PRIMARY], [MAY]),
+        ([CHOSEN] * 61 + [replica("down", -1, 0)], [MAY_NOT]),
+        ([PREFERRED] * 5, []),
+        ([PREFERRED] * 61 + [IN_SYNC], [MAY]),
+        ([replica(priority=1, aof_rewrite_scheduled=1)], [MAY_NOT]),
+        (["", ""], []),
+    ],
+    ids=[
+        "a replica starts",
+        "there is no room for its snapshot",
+        "the primary dies before its snapshot is complete",
+        "a primary becomes a replica",
+        "a primary has become a replica, and was too fast for us",
+        "it copies everything once more",
+        "it is reading the copy",
+        "an ordinary rewrite changes nothing",
+        "somebody has chosen it, and it takes over",
+        "somebody has chosen it, and it does not take over",
+        "the lab moves the primary there",
+        "the lab was killed before it could tidy up",
+        "it was chosen too early",
+        "Redis does not answer",
+    ],
+)
+def test_sentinel_may_choose_a_replica_that_has_everything_on_its_disk(
+    server: Server, looks: list[str], settings: list[str]
+) -> None:
+    server.looks = [(each, "") for each in looks]
+    server.remembered = "sentinel monitor carts 10.0.0.1 6379 2\n"
+    server.run("sentinel.sh")
+    assert [each for each in server.settings if each.startswith("replica-priority")] == settings
+
+
+def test_sentinel_does_not_choose_a_replica_whose_first_snapshot_is_not_complete(server: Server) -> None:
+    """INFO looks as in an ordinary rewrite. Only the name of a file tells them apart."""
+    server.looks = [(replica(aof_rewrite_in_progress=1), "")]
+    server.remembered = "sentinel monitor carts 10.0.0.1 6379 2\n"
+    server.prepare = lambda data: (data / UNFINISHED).touch()
+    server.run("sentinel.sh")
+    assert MAY_NOT in server.settings
+
+
+def test_a_server_that_was_stopped_while_it_copied_from_the_others_does_not_teach_them(server: Server) -> None:
+    """It was the primary all the same, and all three have lost their power. Its disk has an older state than theirs."""
+    server.sentinels = all_name(FIRST)
+    server.redis = {SECOND: RESTARTED_WITHOUT_PRIMARY, THIRD: RESTARTED_WITHOUT_PRIMARY}
+    server.prepare = lambda data: (data / UNFINISHED).touch()
+    expected = "waiting: not the primary, because it was stopped before it had everything of the others on its disk\n"
+    assert server.run("redis.sh") == expected
 
 
 @pytest.mark.parametrize(
@@ -366,6 +463,7 @@ def test_a_sentinel_that_saw_the_primary_go_asks_for_votes_more_often(
     [
         (PRIMARY, True),
         (IN_SYNC, True),
+        (replica(priority=0), False),
         (LOST_ITS_PRIMARY, True),
         (LOST_ITS_PRIMARY.replace(":4", ":61"), False),
         (RESTARTED_WITHOUT_PRIMARY, False),

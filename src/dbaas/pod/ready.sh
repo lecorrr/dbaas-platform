@@ -1,5 +1,6 @@
 #!/bin/sh
-# Ready is a server that customers may read from: the primary, or a replica that is in sync or was until a minute ago.
+# Ready is a server that customers may read from: the primary, or a replica that is in sync or was until a minute ago,
+# and that could take over. sentinel.sh says whether it could.
 set -eu
 # shellcheck source=src/dbaas/pod/common.sh
 . /platform/common.sh
@@ -12,4 +13,5 @@ ask_here 6379 info replication | awk -F: -v chosen="$([ "${primary:-$me}" = "$me
   $1 == "role" && $2 == "master" {ready = chosen}
   $1 == "master_link_status" && $2 == "up" {ready = 1}
   $1 == "master_link_down_since_seconds" && $2 >= 0 && $2 <= 60 {ready = 1}
-  END {exit !ready}'
+  $1 == "slave_priority" && $2 == 0 {could_not = 1}
+  END {exit !ready || could_not}'

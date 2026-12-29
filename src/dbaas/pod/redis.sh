@@ -40,14 +40,6 @@ another_is_up_to_date() {
   return 1
 }
 
-# Sentinel never chooses a replica with priority 0.
-allow_promotion_once_in_sync() {
-  until ask_here 6379 info replication | is_up_to_date; do
-    sleep 1
-  done
-  ask_here 6379 config set replica-priority 100 >/dev/null
-}
-
 start() {
   umask 077
   {
@@ -63,12 +55,10 @@ start() {
     echo "masterauth $REDISCLI_AUTH"
     if [ "$1" != "$me" ]; then
       echo "replicaof $1 6379"
+      # Sentinel never chooses it. The script beside this one allows it later.
       echo "replica-priority 0"
     fi
   } >/run/redis/redis.conf
-  if [ "$1" != "$me" ]; then
-    allow_promotion_once_in_sync &
-  fi
   exec redis-server /run/redis/redis.conf
 }
 
@@ -92,6 +82,8 @@ while true; do
     start "$primary"
   elif [ -e /platform/initialised ] && [ ! -e /data/appendonlydir ]; then
     waiting "not the primary, because this disk is empty and the database is not"
+  elif [ -e "$unfinished" ]; then
+    waiting "not the primary, because it was stopped before it had everything of the others on its disk"
   elif another_is_up_to_date; then
     waiting "not the primary, because another server may have writes that this disk misses"
   else
