@@ -58,6 +58,18 @@ class FakeKubernetes:
         # In a real one it is a number. This one can be read.
         self._store("pods", {"metadata": metadata, "status": {"conditions": conditions, "podIP": f"address-of-{name}"}})
 
+    def add_archive(self, name: str, database: Manifest, ranges: list[Manifest], message: str = "") -> None:
+        metadata = {"namespace": "shop", "name": name}
+        spec = {"database": name.rpartition("-")[0], **database}
+        status = {"ranges": ranges, "message": message}
+        self._store("archives", {"metadata": metadata, "spec": spec, "status": status})
+
+    def add_base_backup(self, name: str, archive: str, *, stopped: str) -> None:
+        metadata = {"namespace": "shop", "name": name, "labels": {"dbaas.internal/archive": archive}}
+        file = "000000010000000000000007"
+        status = {"phase": "completed", "stoppedAt": stopped, "beginWal": file, "backupId": f"id-of-{name}"}
+        self._store("backups", {"metadata": metadata, "status": status})
+
     def get(self, plural: str, name: str, customer: str = "shop") -> Manifest:
         return self.objects[plural, customer, name]
 
@@ -84,9 +96,7 @@ class FakeKubernetes:
         items = [
             each
             for (kind, where, _), each in sorted(self.objects.items())
-            if kind == plural
-            and namespace in ("", where)
-            and (not label or label in each["metadata"].get("labels", {}))
+            if kind == plural and namespace in ("", where) and _has(each, label)
         ]
         return httpx.Response(200, json={"items": items})
 
@@ -158,6 +168,13 @@ class FakeKubernetes:
             new["metadata"]["resourceVersion"] = str(next(self._numbers))
         self.objects[key] = new
         return new
+
+
+def _has(manifest: Manifest, label: str) -> bool:
+    """A label is asked for as "name" or as "name=value"."""
+    name, _, value = label.partition("=")
+    labels = manifest["metadata"].get("labels", {})
+    return not label or (name in labels and value in ("", labels[name]))
 
 
 def _database(pod: Manifest) -> str:

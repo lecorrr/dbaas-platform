@@ -43,6 +43,8 @@ spec:
                 - rule: >-
                     self.engine == oldSelf.engine && self.version == oldSelf.version && self.plan == oldSelf.plan
                     && self.highlyAvailable == oldSelf.highlyAvailable
+                    && has(self.restoreFrom) == has(oldSelf.restoreFrom)
+                    && (!has(self.restoreFrom) || self.restoreFrom == oldSelf.restoreFrom)
                   message: only deletionProtection can be changed; upgrades and scaling are not on offer yet
               properties:
                 engine: {type: string, enum: [postgresql, redis]}
@@ -56,6 +58,25 @@ spec:
                   description: As long as this is true, the database cannot be deleted.
                   type: boolean
                   default: true
+                restoreFrom:
+                  description: What the database begins with. Without it, it begins empty.
+                  type: object
+                  required: [archive]
+                  properties:
+                    archive:
+                      description: The name of an archive in the same namespace.
+                      type: string
+                      minLength: 1
+                      maxLength: 63
+                    time:
+                      description: >-
+                        Everything until the end of this second is restored. Without it, everything that has arrived at
+                        the second site.
+                      type: string
+                      format: date-time
+                      maxLength: 20
+                      # In UTC and in whole seconds, as the archive shows them.
+                      pattern: '^20[0-9]{2}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$'
             status:
               type: object
               properties:

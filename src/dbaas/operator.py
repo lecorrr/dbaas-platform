@@ -18,7 +18,8 @@ from importlib.resources import files
 import httpx
 
 from dbaas import exporter, kubernetes, rounds, sentinel
-from dbaas.core import customer, postgres, redis
+from dbaas.core import archive, customer, postgres, postgres_restore, redis
+from dbaas.core.archive import NotRestorableError
 from dbaas.core.model import (
     API_VERSION,
     CUSTOMER_LABEL,
@@ -26,14 +27,16 @@ from dbaas.core.model import (
     Database,
     Engine,
     Manifest,
+    Origin,
     Pod,
     Role,
     parse_database,
     parse_pod,
     password_in,
 )
+from dbaas.core.postgres_log import ARCHIVE_LABEL, parse_base_backup
 from dbaas.core.state import Phase, judge, majority, role_changes, was_created
-from dbaas.kubernetes import ConflictError, Kubernetes
+from dbaas.kubernetes import ConflictError, Kubernetes, NotFoundError
 from dbaas.rounds import Work
 
 log = logging.getLogger("dbaas.operator")
@@ -129,26 +132,60 @@ class Operator:
             # Before anything that can fail: a failover does not wait for a repair. But the sentinels of a new database
             # name its primary before that has started, and nobody may write to it earlier than that.
             await self._point_to_primary(database, pods, self._redis[database.uid])
-        unfinished = ""
+        unfinished, beginning = "", None
         if database.engine is Engine.POSTGRESQL:
             pods, unfinished = await self._look_into_postgres(pods, cluster)
+        try:
+            beginning = await self._beginning(database, cluster, is_new=not was_created(before))
+        except NotRestorableError as error:
+            unfinished = str(error)
         status = judge(database, pods, before, self._now(), unfinished)
         if status != before:
             await self._api.replace_status(manifest | {"status": status})
             log.info("%s/%s: %s, %s", database.customer, database.name, status["phase"], status["message"])
-        if self._is_due(database.uid, database.generation):
-            outdated = await self._carry_out(database, pods, is_new=not was_created(before))
+        if beginning is not None and self._is_due(database.uid, database.generation):
+            outdated = await self._carry_out(database, pods, beginning, is_new=not was_created(before))
             self._applied[database.uid] = (database.generation, self._now())
             if outdated and status["phase"] == Phase.READY:
                 await self._api.evict(database, outdated)
                 log.info("%s/%s: %s is replaced", database.customer, database.name, outdated.name)
 
-    async def _carry_out(self, database: Database, pods: Sequence[Pod], *, is_new: bool) -> Pod | None:
+    async def _beginning(self, database: Database, cluster: Manifest, *, is_new: bool) -> Manifest:
+        """What the first server of a PostgreSQL begins with. Raises NotRestorableError as long as there is nothing.
+
+        The first server of a Redis finds that out by itself, and this only waits until the second site has it.
+        """
+        if cluster:
+            # The archive may be gone by now.
+            return postgres_restore.beginning_of(cluster)
+        if database.origin and is_new:
+            return await self._beginning_at(database, database.origin)
+        return postgres.EMPTY
+
+    async def _beginning_at(self, database: Database, origin: Origin) -> Manifest:
+        try:
+            manifest = await self._api.get(API_VERSION, archive.KIND, database.customer, origin.archive)
+        except NotFoundError as error:
+            raise NotRestorableError(f"there is no archive {origin.archive}") from error
+        found = archive.parse_archive(manifest)
+        archive.check(found, database)
+        if database.engine is Engine.REDIS:
+            archive.range_with(found, origin.moment)
+            return {}
+        label = f"{ARCHIVE_LABEL}={found.name}"
+        backups = await self._api.list(
+            postgres.CLUSTER_API_VERSION, "Backup", labels=label, namespace=database.customer
+        )
+        return postgres_restore.beginning(found, [parse_base_backup(each) for each in backups], origin.moment)
+
+    async def _carry_out(
+        self, database: Database, pods: Sequence[Pod], beginning: Manifest, *, is_new: bool
+    ) -> Pod | None:
         """Returns a server that has to be replaced, if there is one."""
         await self._apply(customer.access_to_password(database))
         if database.engine is Engine.POSTGRESQL:
             await self._create_once([postgres.platform_secret(database, secrets.token_hex(24))])
-            await self._apply([postgres.cluster(database)])
+            await self._apply([postgres.cluster(database, beginning)])
             # CloudNativePG replaces its servers itself.
             return None
         if is_new:
