@@ -1,9 +1,43 @@
 #!/bin/sh
-# Starts Sentinel. Its file is its memory: who the primary is, and which votes it has given.
+# Starts Sentinel, and stops a primary that is cut off.
 set -eu
 # shellcheck source=src/dbaas/pod/common.sh
 . /platform/common.sh
 
+# The others choose a new primary when this one has not answered for 5 seconds. A server that is cut off cannot know
+# whether they have, so its Redis stops earlier than that, after 4 seconds at the latest.
+#
+# It is not enough that a primary without replicas takes no writes. A sentinel that comes back with old news can order
+# the new primary to follow the old one, and the new primary then throws away all that was confirmed meanwhile. It does
+# not do so when the old one is gone.
+stop_primary_when_cut_off() {
+  while true; do
+    if is_primary_without_replicas && is_cut_off; then
+      echo "stopping Redis: it is the primary, and this server is cut off from the others"
+      ask_here 6379 shutdown nosave now
+    fi
+    sleep 1
+  done
+}
+
+# Every replica reports once a second. A primary that has only just started has not met anybody yet.
+is_primary_without_replicas() {
+  ask_here 6379 info server replication | awk -F '[:,=]' '
+    $1 == "uptime_in_seconds" && $2 >= 10 {settled = 1}
+    $1 == "role" && $2 == "master" {primary = 1}
+    /^slave[0-9]+:.*state=online/ {for (i = 2; i < NF; i++) if ($i == "lag" && $(i + 1) < 2) followed = 1}
+    END {exit !(settled && primary && !followed)}'
+}
+
+# Every sentinel asks this Redis once a second how it is. Here fewer than a majority have done so in the last three
+# seconds, the one beside it included. What counts is that they reach it, and not that it reaches them. When servers come
+# back, the one works some seconds before the other, and just then they may choose this one as the primary.
+is_cut_off() {
+  in_touch=$(ask_here 6379 client list | grep -cE ' name=sentinel-[0-9a-f]+-cmd .* idle=[012] .* user=platform ')
+  [ "$in_touch" -lt "$majority" ]
+}
+
+# Who the primary is, and which votes this sentinel has given.
 memory=/data/sentinel.conf
 
 # On a new disk only the other sentinels know who the primary is. Before the first write it is the first server.
@@ -43,4 +77,5 @@ sentinel parallel-syncs $database 1
 EOT
   mv "$memory.new" "$memory"
 done
+stop_primary_when_cut_off &
 exec redis-sentinel "$memory"

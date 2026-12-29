@@ -20,10 +20,11 @@ primary_by_majority() {
   done
 }
 
-# Whether this server has everything that was confirmed: it is a primary, or a replica that has been in sync since it
-# started. One that restarted and never reached its primary reports -1 here, and may miss what came while it was away.
+# Reads "info replication". Whether that server has everything that was confirmed: it is a primary, or a replica that has
+# been in sync since it started. One that restarted and never reached its primary reports -1 here, and may miss what came
+# while it was away.
 is_up_to_date() {
-  ask "$1" 6379 info replication | awk -F: '
+  awk -F: '
     $1 == "role" && $2 == "master" {current = 1}
     $1 == "master_link_status" && $2 == "up" {current = 1}
     $1 == "master_link_down_since_seconds" && $2 >= 0 {current = 1}
@@ -32,7 +33,7 @@ is_up_to_date() {
 
 another_is_up_to_date() {
   for server in $SERVERS; do
-    if [ "$server" != "$me" ] && is_up_to_date "$server"; then
+    if [ "$server" != "$me" ] && ask "$server" 6379 info replication | is_up_to_date; then
       return 0
     fi
   done
@@ -41,10 +42,10 @@ another_is_up_to_date() {
 
 # Sentinel never chooses a replica with priority 0.
 allow_promotion_once_in_sync() {
-  until is_up_to_date 127.0.0.1; do
+  until ask_here 6379 info replication | is_up_to_date; do
     sleep 1
   done
-  ask 127.0.0.1 6379 config set replica-priority 100 >/dev/null
+  ask_here 6379 config set replica-priority 100 >/dev/null
 }
 
 start() {

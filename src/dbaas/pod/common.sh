@@ -13,7 +13,16 @@ ask() {
   address=$1
   port=$2
   shift 2
-  timeout 2 redis-cli --user platform -h "$address" -p "$port" "$@" 2>/dev/null | tr -d '\r'
+  # The shell writes a line about every command that was ended, and that goes nowhere either.
+  { timeout 2 redis-cli --user platform -h "$address" -p "$port" "$@" | tr -d '\r'; } 2>/dev/null
+}
+
+# ask_here <port> <command...>, for this server. No "timeout": the one in this image leaves a process behind every time,
+# and Redis and Sentinel fill their logs with warnings about them.
+ask_here() {
+  port=$1
+  shift
+  redis-cli --user platform -h 127.0.0.1 -p "$port" "$@" 2>/dev/null | tr -d '\r'
 }
 
 # What the sentinels take for the primary, one line for each that answers.

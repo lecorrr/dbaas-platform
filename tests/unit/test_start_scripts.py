@@ -41,6 +41,8 @@ class Server:
     addresses: tuple[str, ...] = ADDRESSES
     sentinels: dict[str, str] = field(default_factory=dict)
     redis: dict[str, str] = field(default_factory=dict)
+    # Who is connected to this Redis.
+    clients: str = ""
     initialised: bool = True
     has_data: bool = True
     # What Sentinel wrote down before it was stopped.
@@ -65,6 +67,8 @@ class Server:
         for address, info in self.redis.items():
             (self.root / "answers" / f"{address}-6379-info").write_text(info)
             (self.root / "answers" / f"{address}-6379-ping").write_text("PONG\r\n")
+            (self.root / "answers" / f"{address}-6379-shutdown").write_text("(Redis stops)\r\n")
+            (self.root / "answers" / f"{address}-6379-client").write_text(self.clients)
         programs = {"redis-cli": REDIS_CLI, "sleep": SLEEP, "redis-server": SHOW_CONFIG, "redis-sentinel": SHOW_CONFIG}
         for name, text in programs.items():
             program = self.root / "bin" / name
@@ -190,6 +194,62 @@ def test_a_sentinel_keeps_its_id_after_it_has_lost_its_disk(tmp_path: Path) -> N
 def test_a_sentinel_goes_on_with_what_it_remembers(server: Server) -> None:
     server.remembered, server.sentinels = "sentinel monitor carts 10.0.0.9 6379 2\n", all_name(FIRST)
     assert server.run("sentinel.sh") == f"== started with\n{server.remembered}"
+
+
+UP = "uptime_in_seconds:10\r\n"
+
+
+def followed_by(*lags: int, state: str = "online") -> str:
+    replicas = [
+        f"slave{n}:ip=10.0.0.{n},port=6379,state={state},offset=9,lag={lag},io-thread=0\r\n"
+        for n, lag in enumerate(lags)
+    ]
+    return UP + PRIMARY + "".join(replicas)
+
+
+def client(name: str, idle: int, user: str = "platform") -> str:
+    """A line of "client list", as Redis 8.12 writes it."""
+    return (
+        f"id=115 addr=10.42.2.147:41934 laddr=10.42.1.147:6379 fd=11 name={name} age=127 idle={idle} flags=N db=0 "
+        f"sub=0 psub=0 multi=-1 qbuf=0 obl=0 tot-mem=2400 events=r cmd=ping user={user} redir=-1 resp=2 lib-name=\r\n"
+    )
+
+
+OWN, SECOND_ONE = client("sentinel-d03b267a-cmd", 0), client("sentinel-6e2273ee-cmd", 2)
+SILENT = client("sentinel-6e2273ee-cmd", 3) + client("sentinel-a72dd031-cmd", 60)
+
+
+@pytest.mark.parametrize(
+    ("info", "clients", "stops"),
+    [
+        (followed_by(2, 4), OWN + SILENT, True),
+        (followed_by(), OWN, True),
+        # A replica that was being filled when the network broke.
+        (followed_by(0, state="send_bulk"), OWN + SILENT, True),
+        (followed_by(), OWN + client("sentinel-6e2273ee-cmd", 0, user="customer") + client("cart-service", 0), True),
+        (followed_by(3, 1), OWN + SILENT, False),
+        # The two others were away. One has come back, and both sentinels have made this server the primary.
+        (followed_by(), OWN + SECOND_ONE, False),
+        (PRIMARY + UP.replace("10", "9"), "", False),
+        (UP + IN_SYNC, OWN + SILENT, False),
+        (UP + LOST_ITS_PRIMARY, OWN + SILENT, False),
+    ],
+    ids=[
+        "cut off",
+        "the others have never come",
+        "with half a replica",
+        "a customer with the name of a sentinel",
+        "one replica follows",
+        "a new primary",
+        "just started",
+        "a replica",
+        "a replica that is cut off",
+    ],
+)
+def test_a_primary_that_is_cut_off_stops(server: Server, info: str, clients: str, *, stops: bool) -> None:
+    server.redis, server.clients = {"127.0.0.1": info}, clients
+    server.remembered = "sentinel monitor carts 10.0.0.1 6379 2\n"
+    assert ("(Redis stops)" in server.run("sentinel.sh")) is stops
 
 
 @pytest.mark.parametrize(
