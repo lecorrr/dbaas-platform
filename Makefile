@@ -37,8 +37,10 @@ lint:
 test:
 	$(RUN) pytest
 
-# mutmut ends with 0 whatever survives, so the floor is checked here.
+# From nothing each time: beside the results of an earlier run, mutmut leaves out the files that have changed since.
+# It ends with 0 whatever survives, so the floor is checked here.
 mutants:
+	rm -rf mutants
 	$(RUN) mutmut run
 	$(RUN) mutmut export-cicd-stats
 	$(RUN) python tests/mutants.py 0.99
