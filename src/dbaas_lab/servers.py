@@ -21,7 +21,11 @@ def container(server: str) -> str:
 
 
 def running() -> list[str]:
-    names = run(["docker", "ps", "--format", "{{.Names}}"]).split()
+    return _that_are("running")
+
+
+def _that_are(status: str) -> list[str]:
+    names = run(["docker", "ps", "--filter", f"status={status}", "--format", "{{.Names}}"]).split()
     return [server for server in NAMES if container(server) in names]
 
 
@@ -58,6 +62,9 @@ def ready() -> list[str]:
 def start(timeout_s: float = 240) -> None:
     """Starts whatever is off, and waits for all three."""
     _make_token()
+    # A drill that was killed leaves one like this, and Docker does not start what is not off.
+    for server in _that_are("paused"):
+        run(["docker", "unpause", container(server)])
     run(["docker", "compose", "up", "--detach", *NAMES], timeout_s=120)
     deadline = time.monotonic() + timeout_s
     while time.monotonic() < deadline:

@@ -82,6 +82,11 @@ def _parameters(database: Database) -> dict[str, str]:
         # How often a replica that has lost its primary looks for the next one, instead of every 5 seconds. Without a
         # replica the new primary confirms nothing.
         "wal_retrieve_retry_interval": "1s",
+        # How long a replica stands by a primary that is silent, instead of 5 seconds. Kubernetes needs about 25 to give
+        # up a server and to take the address away from it. A replica that has left before that knocks at the same door
+        # again. If the server hangs while its network still accepts connections, it waits there, and when the server
+        # wakes up, the old primary has a second server again and confirms what the new one never sees.
+        "wal_receiver_timeout": "40s",
         # The primary keeps the log that an absent replica still needs. Without a limit a server that is gone for a day
         # would fill the primary's disk.
         "max_slot_wal_keep_size": f"{disk_mib // 4}MB",

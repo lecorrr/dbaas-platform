@@ -232,6 +232,17 @@ def _cut_power(*victims: str) -> None:
     run(["docker", "kill", *map(servers.container, victims)])
 
 
+def _freeze(victim: str) -> None:
+    """All at once and without a word, like a virtual machine that is moved to another host."""
+    run(["docker", "pause", servers.container(victim)])
+
+
+def _thaw(victim: str) -> None:
+    # If it is frozen. The drill may have been interrupted before that.
+    if victim not in servers.running():
+        run(["docker", "unpause", servers.container(victim)])
+
+
 def _cut_off(victim: str) -> None:
     """Nothing gets in or out, and nobody is told: neither the server nor the others see an error."""
     for rule in _RULES:
@@ -274,6 +285,11 @@ DRILLS = {
         _cut_power,
         repair_it=lambda _: servers.start(),
         writers_on_that_server=False,
+    ),
+    "server-hangs": Drill(
+        "The server with both primaries stands still, and later goes on as if nothing had happened",
+        _freeze,
+        repair_it=_thaw,
     ),
     "server-cut-off": Drill(
         "The server with both primaries loses the network to the others", _cut_off, repair_it=_reconnect

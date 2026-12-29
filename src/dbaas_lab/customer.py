@@ -10,9 +10,11 @@ import itertools
 import json
 import os
 import secrets
+import signal
 import sys
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from typing import Any, Protocol
 
 import psycopg
@@ -45,7 +47,8 @@ class Postgres:
 
     def write(self, run: str, key: str) -> str:
         """The answer to the commit is the confirmation: the primary does not give it before a second server has it."""
-        self._connected().execute("INSERT INTO writes (run, key) VALUES (%s, %s)", [run, key])
+        with _time_limit():
+            self._connected().execute("INSERT INTO writes (run, key) VALUES (%s, %s)", [run, key])
         return CONFIRMED
 
     def disconnect(self) -> None:
@@ -104,6 +107,21 @@ class Redis:
 
 
 STORES: dict[str, Callable[[str], Store]] = {"postgresql": Postgres, "redis": Redis}
+
+
+@contextmanager
+def _time_limit() -> Iterator[None]:
+    """For PostgreSQL. A server that hangs may keep its connections alive, and psycopg would wait as long as it does."""
+
+    def give_up(*_: object) -> None:
+        raise TimeoutError(f"no answer after {_TIMEOUT_SECONDS} s")
+
+    signal.signal(signal.SIGALRM, give_up)
+    signal.alarm(_TIMEOUT_SECONDS)
+    try:
+        yield
+    finally:
+        signal.alarm(0)
 
 
 def _write_for_ever(store: Store, run: str) -> None:

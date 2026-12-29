@@ -1,5 +1,6 @@
 import json
 import socket
+import struct
 import threading
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -53,6 +54,35 @@ def test_a_new_connection_cannot_confirm_what_was_written_on_the_old_one() -> No
         store = customer.Redis(uri)
         assert store.write("run", "1") == OK
         assert store.write("run", "2") == CONFIRMED
+        store.disconnect()
+
+
+@contextmanager
+def hanging_postgres() -> Iterator[str]:
+    """Lets a customer in, and then never says anything again. The connection stays alive."""
+    logged_in = b"R" + struct.pack("!ii", 8, 0) + b"Z" + struct.pack("!i", 5) + b"I"
+    with socket.create_server(("127.0.0.1", 0)) as server:
+
+        def serve() -> None:
+            connection, _ = server.accept()
+            with connection:
+                connection.recv(4096)
+                connection.sendall(logged_in)
+                while connection.recv(4096):
+                    pass
+
+        thread = threading.Thread(target=serve, daemon=True)
+        thread.start()
+        yield f"postgresql://app@127.0.0.1:{server.getsockname()[1]}/app?sslmode=disable"
+        thread.join(timeout=5)
+
+
+def test_nobody_waits_for_ever_for_a_postgresql_that_hangs(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(customer, "_TIMEOUT_SECONDS", 1)
+    with hanging_postgres() as uri:
+        store = customer.Postgres(uri)
+        with pytest.raises(TimeoutError):
+            store.write("run", "1")
         store.disconnect()
 
 
