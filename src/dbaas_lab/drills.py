@@ -250,6 +250,12 @@ _RULES = (
 )
 
 
+def _leave_one(victim: str) -> None:
+    """Long enough for the last one to take over, if anything let it."""
+    _cut_power(victim, _next(victim))
+    time.sleep(20)
+
+
 def _cut_all_power(_: str) -> None:
     _cut_power(*servers.NAMES)
     time.sleep(5)
@@ -270,6 +276,12 @@ DRILLS = {
     ),
     "server-cut-off": Drill(
         "The server with both primaries loses the network to the others", _cut_off, repair_it=_reconnect
+    ),
+    "two-down": Drill(
+        "Two servers, one of them with both primaries, lose their power for 20 seconds. The last one waits",
+        _leave_one,
+        repair_it=lambda _: servers.start(),
+        heals_itself=False,
     ),
     "blackout": Drill(
         "All three servers lose their power at the same moment, and get it back five seconds later",
