@@ -28,6 +28,9 @@ class Primary:
         self.archived = 4
         self.last_transaction = 700
         self.marks = 0
+        # It has just started, and has not looked at the clock since.
+        self.overlooks_the_minute = False
+        self.checkpoints = 0
 
     def name(self, file: int) -> str:
         return f"{self.timeline:08X}00000000{file:08X}"
@@ -38,13 +41,13 @@ class Primary:
 
     def send(self) -> None:
         """What happens to a file after a minute, if there is anything in it."""
-        if not self.is_empty:
+        if not self.is_empty and not self.overlooks_the_minute:
             self.archived, self.file, self.is_empty = self.file, self.file + 1, True
 
     async def look(self, access: Access) -> LogState:
         self._let_in(access)
         present = self.last_transaction + 1
-        return LogState(self._site.now, f"{present}:{present}:", self.name(self.archived))
+        return LogState(self._site.now, f"{present}:{present}:", self.name(self.archived), self.name(self.file))
 
     async def leave(self, access: Access) -> Mark:
         self._let_in(access)
@@ -53,6 +56,12 @@ class Primary:
         self.marks += 1
         quiet = silence(before, self.last_transaction)
         return Mark(self._site.now, f"0/{self.file:X}000060", self.name(self.file), quiet)
+
+    async def order_checkpoint(self, access: Access) -> None:
+        self._let_in(access)
+        self.checkpoints += 1
+        self.overlooks_the_minute = False
+        self.send()
 
     def _let_in(self, access: Access) -> None:
         assert access == Access("orders-rw.shop.svc", "ours")
@@ -79,7 +88,7 @@ class Site:
         self.kubernetes._store(plural, {"metadata": metadata, **content})
 
     def new_archives(self) -> Archives:
-        return Archives(self.kubernetes.api(), self.primary.look, self.primary.leave, self._ask, lambda: self.now)
+        return Archives(self.kubernetes.api(), self.primary, self._ask, lambda: self.now)
 
     async def _ask(self, archiver: str) -> Report | None:
         assert archiver in {f"carts-{number}.shop.svc:8080" for number in range(3)}
@@ -161,6 +170,17 @@ def test_nothing_is_written_for_a_database_that_nobody_uses(site: Site) -> None:
 def test_what_is_written_can_be_restored_after_a_minute(site: Site) -> None:
     site.pass_time(10 * MINUTES, busy=True)
     assert site.now - site.range()[1] <= 80 * SECONDS
+
+
+def test_a_postgresql_that_was_restarted_is_reminded_to_close_its_files(site: Site) -> None:
+    """By itself it would think of that after five minutes. If the site is lost meanwhile, so are they."""
+    site.pass_time(3 * MINUTES, busy=True)
+    assert site.primary.checkpoints == 0
+    site.primary.overlooks_the_minute = True
+    for _ in range(4 * 6):
+        site.pass_time(10 * SECONDS, busy=True)
+        assert site.now - site.range()[1] < 2 * MINUTES
+    assert site.primary.checkpoints == 1
 
 
 def test_an_archive_that_gets_nothing_any_more_says_so(site: Site) -> None:

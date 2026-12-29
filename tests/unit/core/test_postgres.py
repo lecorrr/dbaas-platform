@@ -165,7 +165,7 @@ def test_the_platform_gets_in_although_customers_hold_all_connections() -> None:
         "ensure": "present",
         "login": True,
         "connectionLimit": 2,
-        "inRoles": ["pg_monitor", "pg_use_reserved_connections"],
+        "inRoles": ["pg_monitor", "pg_use_reserved_connections", "pg_checkpoint"],
         "passwordSecret": {"name": "orders-platform"},
     }
     assert spec["postgresql"]["parameters"]["reserved_connections"] == str(role["connectionLimit"])

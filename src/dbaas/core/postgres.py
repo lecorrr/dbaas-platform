@@ -143,7 +143,7 @@ def _platform_role(database: Database) -> Manifest:
         "login": True,
         "connectionLimit": 2,
         # The second one lets it in when customers have taken all other connections.
-        "inRoles": ["pg_monitor", "pg_use_reserved_connections"],
+        "inRoles": ["pg_monitor", "pg_use_reserved_connections", "pg_checkpoint"],
         "passwordSecret": {"name": database.platform_secret},
     }
 

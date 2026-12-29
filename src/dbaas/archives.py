@@ -6,6 +6,7 @@ from collections import defaultdict, deque
 from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from typing import Protocol
 
 from dbaas.core import postgres_log, redis_log
 from dbaas.core.archive import KIND, Archive, new_archive, parse_archive, status_of
@@ -31,9 +32,17 @@ log = logging.getLogger("dbaas.archives")
 # A file of the log is on its way for a minute or two. These are the marks of a quarter of an hour.
 _REMEMBERED = 100
 
-type Look = Callable[[Access], Awaitable[LogState]]
-type Leave = Callable[[Access], Awaitable[Mark]]
 type Ask = Callable[[str], Awaitable[Report | None]]
+
+
+class PostgresLog(Protocol):
+    """What the platform can do with the log of a PostgreSQL. The module `marks` does it."""
+
+    async def look(self, access: Access) -> LogState: ...
+
+    async def leave(self, access: Access) -> Mark: ...
+
+    async def order_checkpoint(self, access: Access) -> None: ...
 
 
 @dataclass(frozen=True)
@@ -44,17 +53,11 @@ class _Database:
 
 class Archives:
     def __init__(
-        self,
-        api: Kubernetes,
-        look: Look,
-        leave: Leave,
-        ask: Ask,
-        now: Callable[[], datetime] = lambda: datetime.now(UTC),
+        self, api: Kubernetes, log: PostgresLog, ask: Ask, now: Callable[[], datetime] = lambda: datetime.now(UTC)
     ) -> None:
-        """How to look at the log of a PostgreSQL and leave a mark there, and how to ask an archiver of a Redis."""
+        """`ask` asks an archiver of a Redis."""
         self._api = api
-        self._look = look
-        self._leave = leave
+        self._log = log
         self._ask = ask
         self._now = now
         # By customer and archive. Whoever starts anew leaves a new one.
@@ -127,9 +130,11 @@ class Archives:
         access = Access(parsed.address, password_in(secret))
         marks = self._marks[archive.customer, archive.name]
         try:
-            state = await self._look(access)
+            state = await self._log.look(access)
             if postgres_log.is_mark_due(marks, base_backups, state):
-                marks.append(await self._leave(access))
+                marks.append(await self._log.leave(access))
+            if postgres_log.is_file_overdue(marks, state):
+                await self._log.order_checkpoint(access)
         except NoAnswerError as error:
             # It is new, or a failover is going on. If that lasts, the archive says how far behind it is.
             log.info("%s/%s: %s", archive.customer, archive.name, error)

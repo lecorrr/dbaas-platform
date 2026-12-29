@@ -22,6 +22,8 @@ _EVERY = timedelta(hours=24)
 # Whoever restores a database reads its log since the last base backup. A file of the log is closed after a minute at
 # the latest, so this is a quiet day. A busy database gets its next base backup sooner.
 _FILES = 24 * 60
+# PostgreSQL closes a file of its log after a minute, even if there is little in it.
+_CLOSED_WITHIN = timedelta(seconds=75)
 # No base backup takes that long. Whoever was at it is gone.
 _GIVEN_UP = timedelta(hours=1)
 
@@ -46,8 +48,9 @@ class LogState:
     at: datetime
     # Its transactions at that moment or a little later.
     transactions: str
-    # The last file that the second site has.
+    # The last file that the second site has, and the one that is being written.
     archived: str
+    present: str
 
 
 @dataclass(frozen=True)
@@ -83,6 +86,14 @@ def is_mark_due(marks: Sequence[Mark], base_backups: Sequence[BaseBackup], log: 
     if not marks or log.transactions != marks[-1].silence:
         return True
     return any(each.first > marks[-1].at for each in base_backups if each.first)
+
+
+def is_file_overdue(marks: Sequence[Mark], log: LogState) -> bool:
+    """For five minutes after it has started, PostgreSQL forgets to close the files of its log.
+
+    Its checkpointer does that. It sets its alarm while the recovery is not over, when no file has to be closed yet.
+    """
+    return any(mark.file == log.present and log.at - mark.at > _CLOSED_WITHIN for mark in marks)
 
 
 def extended(archive: Archive, base_backups: Sequence[BaseBackup], mark: Mark, log: LogState) -> Archive:

@@ -21,7 +21,8 @@ _TRANSACTIONS = "SELECT statement_timestamp(), pg_catalog.pg_current_snapshot():
 # Other things are archived, too. After a base backup it is a note about that, beside the file that it is about.
 _LOG_STATE = """
 SELECT statement_timestamp(), pg_catalog.pg_current_snapshot()::text,
-       coalesce(substring(last_archived_wal FROM '^([0-9A-F]{24})(?:[.][0-9A-F]{8}[.]backup)?$'), '')
+       coalesce(substring(last_archived_wal FROM '^([0-9A-F]{24})(?:[.][0-9A-F]{8}[.]backup)?$'), ''),
+       pg_catalog.pg_walfile_name(pg_catalog.pg_current_wal_lsn())
 FROM pg_catalog.pg_stat_archiver
 """
 _MARK = """
@@ -53,6 +54,15 @@ async def leave(access: Access) -> Mark:
         at, number, lsn = await _ask(connection, _MARK)
         (file,) = await _ask(connection, _FILE)
     return Mark(at, lsn, file, silence(before, int(number)))
+
+
+async def order_checkpoint(access: Access) -> None:
+    """Afterwards PostgreSQL looks whether a file of its log has been open for too long.
+
+    Its checkpoint goes on when nobody waits for it any more.
+    """
+    async with _connection(access) as connection:
+        await connection.execute("CHECKPOINT")
 
 
 @asynccontextmanager

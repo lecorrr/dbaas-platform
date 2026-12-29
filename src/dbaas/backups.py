@@ -21,7 +21,7 @@ _SELDOM = 10
 async def _serve() -> None:
     async with kubernetes.from_inside() as api, httpx.AsyncClient(timeout=3) as http:
         to_second_site = Door(api, partial(door.ask, _AUTHORITY))
-        archives, number = Archives(api, marks.look, marks.leave, partial(reports.ask, http)), count()
+        archives, number = Archives(api, marks, partial(reports.ask, http)), count()
 
         async def one_round(work: Work) -> None:
             work.start("the door", to_second_site.look)

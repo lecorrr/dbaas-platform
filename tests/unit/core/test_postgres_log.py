@@ -13,6 +13,7 @@ from dbaas.core.postgres_log import (
     Mark,
     extended,
     is_base_backup_due,
+    is_file_overdue,
     is_mark_due,
     kept,
     last_archived,
@@ -36,7 +37,8 @@ def mark(at: timedelta, number: int = 7, *, timeline: int = 3, silence: str = ""
 
 
 def log(at: timedelta, number: int = 7, *, transactions: str = "900:900:") -> LogState:
-    return LogState(NOON + at, transactions, file(number))
+    """The last file that has arrived is `number`, and PostgreSQL writes the one after it."""
+    return LogState(NOON + at, transactions, file(number), file(number + 1))
 
 
 def base_backup(at: timedelta, number: int = 7, *, timeline: int = 3) -> BaseBackup:
@@ -61,12 +63,21 @@ def test_a_mark_has_arrived_with_the_file_that_it_is_in() -> None:
     assert last_archived(marks, log(5 * MINUTE, 6)) is None
     assert last_archived(marks, log(5 * MINUTE, 7)) == marks[0]
     assert last_archived(marks, log(5 * MINUTE, 8)) == marks[2]
-    assert last_archived(marks, LogState(NOON, "", archived="")) is None
+    assert last_archived(marks, LogState(NOON, "", archived="", present=file(9))) is None
 
 
 def test_a_file_of_the_new_primary_does_not_say_that_the_old_one_had_sent_everything() -> None:
     of_the_old_one = mark(1 * MINUTE, 7, timeline=2)
     assert last_archived([of_the_old_one], log(5 * MINUTE, 9)) is None
+
+
+def test_a_file_with_a_mark_in_it_should_be_closed_after_a_minute() -> None:
+    marks = [mark(0 * MINUTE, 7), mark(1 * MINUTE, 8), mark(2 * MINUTE, 8)]
+    assert not is_file_overdue(marks, log(135 * SECOND, 7))
+    assert is_file_overdue(marks, log(136 * SECOND, 7))
+    # It has been closed since.
+    assert not is_file_overdue(marks, log(136 * SECOND, 8))
+    assert not is_file_overdue([], log(136 * SECOND, 7))
 
 
 def test_a_database_can_be_restored_since_its_first_base_backup() -> None:
