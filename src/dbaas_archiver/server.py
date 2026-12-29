@@ -19,6 +19,8 @@ class State:
     # Whether its files surely have all that is in its memory. After a full copy from a primary they are those from
     # before it, until the first rewrite has ended, and INFO does not tell that rewrite from any other.
     has_files: bool
+    # Not when the disk is full or broken. The last writes that it has confirmed can be only in its memory then.
+    can_write: bool
 
 
 class Server:
@@ -58,4 +60,5 @@ def state_in(info: Mapping[str, Any]) -> State | None:
         is_primary=info["role"] == "master",
         lag_seconds=min((each["lag"] for each in replicas if each["state"] == "online"), default=None),
         has_files=info["aof_enabled"] == 1 and not (info["aof_rewrite_in_progress"] or info["aof_rewrite_scheduled"]),
+        can_write=info["aof_last_write_status"] == "ok",
     )

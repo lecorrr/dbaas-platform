@@ -171,7 +171,7 @@ class Archiver:
         Whoever is the primary and cut off from the others has no replica. They may have a new primary by then, and
         confirm writes that are not in these files.
         """
-        if state is None or not state.is_primary:
+        if state is None or not (state.is_primary and state.can_write):
             return None
         if not self._source.has_replicas:
             return now - _NOT_IN_THE_FILE_YET

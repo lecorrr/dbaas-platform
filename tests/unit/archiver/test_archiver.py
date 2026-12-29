@@ -119,6 +119,21 @@ def test_a_primary_that_is_cut_off_vouches_only_for_the_time_before(pod: Pod, la
     assert pod.archiver.delivered[-1].last == max(before, pod.redis.now - vouched * SECOND)
 
 
+def test_a_primary_that_cannot_write_its_log_vouches_only_for_the_time_before(pod: Pod) -> None:
+    for _ in range(3):
+        pod.redis.write()
+        pod.round()
+    before = pod.archiver.delivered
+    pod.redis.fill_disk()
+    for _ in range(3):
+        pod.round()
+    assert pod.archiver.delivered == before
+    pod.redis.make_room()
+    pod.round()
+    assert pod.archiver.delivered[-1].last == pod.redis.now - 3 * SECOND
+    assert_everything_delivered_can_be_restored(pod)
+
+
 def test_a_primary_without_replicas_vouches_for_nothing(pod: Pod) -> None:
     pod.redis.state = replace(pod.redis.state, lag_seconds=None)
     pod.redis.write()

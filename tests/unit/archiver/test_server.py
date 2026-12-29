@@ -19,6 +19,7 @@ loading:0
 aof_enabled:1
 aof_rewrite_in_progress:0
 aof_rewrite_scheduled:0
+aof_last_write_status:ok
 # Replication
 role:master
 master_replid2:0000000000000000000000000000000000000000
@@ -26,7 +27,7 @@ connected_slaves:2
 slave0:ip=10.43.106.60,port=6379,state=online,offset=3557652,lag=4,io-thread=0
 slave1:ip=10.43.216.178,port=6379,state=online,offset=3557652,lag=1,io-thread=0
 """
-STATE = State("7b6cec13b619f4dc9214f10b8286ed38fc148ad0/0", is_primary=True, lag_seconds=1, has_files=True)
+STATE = State("7b6cec13b619f4dc9214f10b8286ed38fc148ad0/0", True, 1, has_files=True, can_write=True)
 
 
 def state(*changes: tuple[str, str]) -> State | None:
@@ -71,6 +72,10 @@ def test_during_a_rewrite_nobody_knows_whether_the_files_have_everything(name: s
     """After a full copy they do not until the first one has ended, and INFO does not tell that from any other."""
     assert state((f"{name}:0", f"{name}:1")) == replace(STATE, has_files=False)
     assert state(("aof_enabled:1", "aof_enabled:0")) == replace(STATE, has_files=False)
+
+
+def test_it_says_when_it_cannot_write_its_log() -> None:
+    assert state(("aof_last_write_status:ok", "aof_last_write_status:err")) == replace(STATE, can_write=False)
 
 
 @pytest.fixture

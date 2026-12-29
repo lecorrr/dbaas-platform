@@ -14,12 +14,14 @@ from dbaas_archiver.store import StoreError
 
 
 def _finish(pod: Pod) -> None:
+    pod.redis.make_room()
     if pod.is_rewriting:
         pod.redis.finish_rewrite()
         pod.is_rewriting = False
 
 
 def _begin(pod: Pod) -> None:
+    pod.redis.make_room()
     if not pod.is_rewriting:
         pod.redis.begin_rewrite()
         pod.is_rewriting = True
@@ -42,6 +44,8 @@ ACTIONS: dict[str, Callable[[Pod], None]] = {
     "begin a rewrite": _begin,
     "finish it": _finish,
     "take over too early": _take_over_too_early,
+    "the disk is full": lambda pod: pod.redis.fill_disk(),
+    "there is room again": lambda pod: pod.redis.make_room(),
     "restart Redis": _restart,
     "restart the program": Pod.restart_archiver,
     "the store goes away": lambda pod: setattr(pod.store, "is_away", True),

@@ -30,7 +30,7 @@ class FakeRedis:
 
     folder: Path
     now: datetime = NOON
-    state: State = field(default_factory=lambda: State("run-1", is_primary=True, lag_seconds=0, has_files=True))
+    state: State = field(default_factory=lambda: State("run-1", True, 0, has_files=True, can_write=True))
     answers: bool = True
     rewrites: int = 0
     # What happens just before it is asked the next times.
@@ -41,7 +41,7 @@ class FakeRedis:
         self.confirmed: list[datetime] = []
         self._looks = 0
         self._base, self._log = 1, [1]
-        self._writes_to = self._name(1)
+        self._writes_to, self._unwritten = self._name(1), b""
         self._stamped: datetime | None = None
         self._write_base(0)
         self._append(b"")
@@ -60,11 +60,23 @@ class FakeRedis:
 
     def write(self, times: int = 1) -> None:
         for _ in range(times):
+            if self._unwritten:
+                # It refuses them.
+                return
             self.confirmed.append(self.now)
             if self._stamped is None or int(self.now.timestamp()) > int(self._stamped.timestamp()):
                 self._append(f"#TS:{int(self.now.timestamp())}\n".encode())
                 self._stamped = self.now
             self._append(f"{len(self.confirmed)}\n".encode())
+
+    def fill_disk(self) -> None:
+        """It notices with the next write, which it confirms all the same, and keeps in its memory."""
+        self.state = replace(self.state, can_write=False)
+        self.write()
+
+    def make_room(self) -> None:
+        self.state = replace(self.state, can_write=True)
+        self._append(b"")
 
     def begin_rewrite(self) -> None:
         self._log.append(self._log[-1] + 1)
@@ -121,8 +133,11 @@ class FakeRedis:
         self._append(b"")
 
     def _append(self, content: bytes) -> None:
-        with (self.folder / self._writes_to).open("ab") as file:
-            file.write(content)
+        self._unwritten += content
+        if self.state.can_write:
+            with (self.folder / self._writes_to).open("ab") as file:
+                file.write(self._unwritten)
+            self._unwritten = b""
 
     def _write_manifest(self) -> None:
         lines = [f"file {self._name_of_base()} seq {self._base} type b"]
