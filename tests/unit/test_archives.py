@@ -5,11 +5,11 @@ import pytest
 from unit.fake_kubernetes import FakeKubernetes, KilledError
 
 from dbaas.archives import Archives
+from dbaas.connection import Access, NoAnswerError
 from dbaas.core.archive import Range
 from dbaas.core.model import DATABASE_LABEL, Manifest
 from dbaas.core.postgres_log import LogState, Mark, silence
 from dbaas.core.redis_log import Report
-from dbaas.marks import Access, NoAnswerError
 from dbaas.rounds import Work
 
 NOON = datetime(2026, 12, 1, 12, tzinfo=UTC)

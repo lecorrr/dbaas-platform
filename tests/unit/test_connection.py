@@ -5,15 +5,16 @@ from typing import Any
 
 import pytest
 
-from dbaas import marks
-from dbaas.marks import Access, NoAnswerError
+from dbaas import contents, marks
+from dbaas.connection import Access, NoAnswerError
+
+type Ask = Callable[[Access], Coroutine[Any, Any, object]]
 
 
-@pytest.mark.parametrize("ask", [marks.look, marks.leave])
-def test_nobody_waits_for_ever_for_a_postgresql_that_hangs(
-    ask: Callable[[Access], Coroutine[Any, Any, object]], monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.setattr(marks, "_PATIENCE_SECONDS", 0.2)
+@pytest.mark.parametrize("ask", [marks.look, marks.leave, marks.order_checkpoint, contents.read])
+def test_nobody_waits_for_ever_for_a_postgresql_that_hangs(ask: Ask, monkeypatch: pytest.MonkeyPatch) -> None:
+    for module in (marks, contents):
+        monkeypatch.setattr(module, "_PATIENCE_SECONDS", 0.2)
     # The kernel takes the connection, and nobody ever reads from it.
     with socket.create_server(("127.0.0.1", 0)) as server:
         monkeypatch.setenv("PGPORT", str(server.getsockname()[1]))

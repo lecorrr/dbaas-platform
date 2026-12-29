@@ -8,6 +8,7 @@ from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from typing import Protocol
 
+from dbaas.connection import Access, NoAnswerError
 from dbaas.core import postgres_log, redis_log
 from dbaas.core.archive import KIND, Archive, new_archive, parse_archive, status_of
 from dbaas.core.model import (
@@ -24,7 +25,6 @@ from dbaas.core.postgres_log import ARCHIVE_LABEL, BaseBackup, LogState, Mark
 from dbaas.core.redis import archivers
 from dbaas.core.redis_log import Report
 from dbaas.kubernetes import Kubernetes
-from dbaas.marks import Access, NoAnswerError
 from dbaas.rounds import Work
 
 log = logging.getLogger("dbaas.archives")
