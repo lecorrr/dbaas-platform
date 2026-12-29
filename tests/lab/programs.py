@@ -79,9 +79,13 @@ def shop_at_second_site() -> Caller:
     return Caller(second_site.connect(keys["id"], keys["secret"]), base64.b64decode(keys["key"]))
 
 
-def run_as(customer: str, program: str, *arguments: str) -> str:
-    """What a program prints that runs in a pod of this customer."""
+def run_as(customer: str, program: str, *arguments: str, database: str = "") -> str:
+    """What a program prints that runs in a pod of this customer. It finds the address of the database in URI."""
     pod = customers.program(customer, "lab-test", ["-c", program, *arguments])
+    if database:
+        # Not as an argument. Kubernetes encrypts Secrets and not pods, and a copy of both goes to the second site.
+        secret = {"name": f"{database}-app", "key": "uri"}
+        pod["spec"]["containers"][0]["env"] = [{"name": "URI", "valueFrom": {"secretKeyRef": secret}}]
     # It takes up to two seconds until a new pod is let through to the databases. So the first try may fail.
     pod["spec"]["restartPolicy"] = "OnFailure"
     where = f"--namespace={customer}"

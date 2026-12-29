@@ -64,9 +64,9 @@ def test_only_the_customers_own_programs_reach_its_databases(shop: Path) -> None
 
 # The channel in which the sentinels tell each other who the primary is.
 TALK = """
-import json, redis, sys
+import json, os, redis
 
-channel, me = "__sentinel__:hello", redis.Redis.from_url(sys.argv[1], decode_responses=True)
+channel, me = "__sentinel__:hello", redis.Redis.from_url(os.environ["URI"], decode_responses=True)
 
 def said(work):
     try:
@@ -84,14 +84,8 @@ print(json.dumps([
 """
 
 
-def test_a_customer_cannot_tell_the_sentinels_who_the_primary_is(shop: Path) -> None:
-    api, customer = from_kubeconfig(shop)
-
-    async def uri() -> str:
-        async with api:
-            return await Orders(api, customer).uri("carts")
-
-    directly, in_a_script, news = json.loads(run_as(SHOP, TALK, asyncio.run(uri())))
+def test_a_customer_cannot_tell_the_sentinels_who_the_primary_is() -> None:
+    directly, in_a_script, news = json.loads(run_as(SHOP, TALK, database="carts"))
     assert "No permissions to access a channel" in directly
     assert "No permissions to access a channel" in in_a_script
     # Whoever listens to everything hears it.

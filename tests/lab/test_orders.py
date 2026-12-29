@@ -57,8 +57,8 @@ def test_an_order_from_the_first_to_the_last_day(dbaas: Callable[..., str]) -> N
     assert "lab-test-archive is ready" in dbaas(
         "create", "lab-test-archive", "--engine=postgresql", "--version=17", "--single"
     )
-    ask = "import psycopg, sys; print(psycopg.connect(sys.argv[1]).execute('SHOW server_version_num').fetchone()[0])"
-    assert run_as(CLINIC, ask, dbaas("uri", "lab-test-archive")).startswith("17")
+    ask = "import os, psycopg; print(psycopg.connect(os.environ['URI']).execute('SHOW server_version').fetchone()[0])"
+    assert run_as(CLINIC, ask, database="lab-test-archive").startswith("17.")
     assert "lab-test-archive  postgresql 17  small  Ready" in dbaas("list")
 
     assert "database lab-test-archive is protected" in dbaas("delete", "lab-test-archive")
@@ -70,12 +70,12 @@ def test_an_order_from_the_first_to_the_last_day(dbaas: Callable[..., str]) -> N
 
 
 def test_the_next_database_of_the_same_name_has_nothing_of_the_last_one(dbaas: Callable[..., str]) -> None:
-    write = "import redis, sys; print(redis.Redis.from_url(sys.argv[1]).incr('visits'))"
+    write = "import os, redis; print(redis.Redis.from_url(os.environ['URI']).incr('visits'))"
     passwords = set()
     for _ in range(2):
         dbaas("create", "lab-test-visitors", "--engine=redis", "--single")
         passwords.add(dbaas("uri", "lab-test-visitors"))
-        assert run_as(CLINIC, write, dbaas("uri", "lab-test-visitors")) == "1"
+        assert run_as(CLINIC, write, database="lab-test-visitors") == "1"
         dbaas("unprotect", "lab-test-visitors")
         assert "lab-test-visitors is deleted" in dbaas("delete", "lab-test-visitors")
     assert len(passwords) == 2
