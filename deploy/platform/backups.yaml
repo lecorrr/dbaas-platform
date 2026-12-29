@@ -24,6 +24,12 @@ rules:
   - {apiGroups: [dbaas.internal], resources: [archives/status], verbs: [update]}
   - {apiGroups: [postgresql.cnpg.io], resources: [clusters], verbs: [list]}
   - {apiGroups: [postgresql.cnpg.io], resources: [backups], verbs: [create, delete, list]}
+---
+# In the namespace of each customer, and nowhere else. The operator gives it to this program there.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata: {name: dbaas-backups-of-a-customer}
+rules:
   # The password with which it asks a PostgreSQL about its log.
   - {apiGroups: [""], resources: [secrets], verbs: [get]}
 ---

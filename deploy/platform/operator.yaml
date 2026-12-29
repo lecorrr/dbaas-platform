@@ -21,6 +21,10 @@ rules:
   # Which base backup a restore begins with.
   - {apiGroups: [postgresql.cnpg.io], resources: [backups], verbs: [list]}
   - {apiGroups: [rbac.authorization.k8s.io], resources: [roles, rolebindings], verbs: [create, patch]}
+  - apiGroups: [rbac.authorization.k8s.io]
+    resources: [clusterroles]
+    resourceNames: [dbaas-backups-of-a-customer]
+    verbs: [bind]
   - {apiGroups: [""], resources: [secrets], verbs: [create, get]}
   # Kubernetes lets it give customers only what it may do itself. That is these verbs, and to read a Secret.
   - {apiGroups: [dbaas.internal], resources: [databases], verbs: [get, list, watch, create, patch, delete]}

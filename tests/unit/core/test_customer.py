@@ -1,4 +1,7 @@
+from pathlib import Path
+
 import pytest
+import yaml
 from unit.core.examples import database, identity
 
 from dbaas.core import customer
@@ -6,7 +9,8 @@ from dbaas.core.model import Manifest
 
 
 def boundaries() -> dict[str, Manifest]:
-    return {each["kind"]: each for each in customer.boundaries("shop")}
+    """By kind, without what the platform's own programs get."""
+    return {each["kind"]: each for each in customer.boundaries("shop") if each["metadata"]["name"] != "dbaas:backups"}
 
 
 def test_what_every_customer_gets() -> None:
@@ -17,6 +21,7 @@ def test_what_every_customer_gets() -> None:
         "rbac.authorization.k8s.io/v1 Role shop/customer",
         "rbac.authorization.k8s.io/v1 RoleBinding shop/carts-app",
         "rbac.authorization.k8s.io/v1 RoleBinding shop/customer",
+        "rbac.authorization.k8s.io/v1 RoleBinding shop/dbaas:backups",
         "v1 ResourceQuota shop/databases",
         "v1 ServiceAccount shop/customer",
     ]
@@ -70,6 +75,25 @@ def test_a_customer_may_order_databases_and_look_at_their_archives() -> None:
     assert binding["roleRef"] == {"apiGroup": "rbac.authorization.k8s.io", "kind": "Role", "name": "customer"}
     assert binding["subjects"] == [{"kind": "ServiceAccount", "namespace": "shop", "name": "customer"}]
     assert boundaries()["ServiceAccount"]["automountServiceAccountToken"] is False
+
+
+def test_what_looks_after_the_backups_gets_its_rights_customer_by_customer() -> None:
+    (binding,) = (each for each in customer.boundaries("shop") if each["metadata"]["name"] == "dbaas:backups")
+    assert binding["subjects"] == [{"kind": "ServiceAccount", "namespace": "dbaas-system", "name": "backups"}]
+    given = binding["roleRef"]
+    folder = Path(__file__).parents[3] / "deploy" / "platform"
+    roles = {
+        each["metadata"]["name"]: each["rules"]
+        for file in ("backups.yaml", "operator.yaml")
+        for each in yaml.safe_load_all((folder / file).read_text())
+        if each["kind"] == given["kind"] == "ClusterRole"
+    }
+    assert given["name"] in roles
+    # Kubernetes lets the operator give away only this one of the rights that it does not have itself.
+    assert [each["resourceNames"] for each in roles["dbaas-operator"] if "bind" in each["verbs"]] == [[given["name"]]]
+    # Whoever may read Secrets or run pods everywhere is the administrator.
+    everywhere = {kind for each in roles["dbaas-backups"] for kind in each["resources"]}
+    assert everywhere.isdisjoint({"secrets", "pods"})
 
 
 def test_of_all_secrets_a_customer_reads_only_their_own_password() -> None:

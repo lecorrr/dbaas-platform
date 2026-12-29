@@ -8,12 +8,23 @@ _ACCOUNT = "customer"
 _RBAC = "rbac.authorization.k8s.io"
 # Only the platform's own programs reach into a customer's namespace.
 _PLATFORM_NAMESPACES = ("dbaas-system", "cnpg-system")
+# deploy/platform/backups.yaml says what is in it.
+_BACKUPS_ROLE = "dbaas-backups-of-a-customer"
 
 NAMESPACE_LABELS = {"pod-security.kubernetes.io/enforce": "restricted"}
 
 
 def boundaries(customer: str) -> list[Manifest]:
-    return [_network_policy(customer), *_account(customer)]
+    return [_network_policy(customer), *_account(customer), _way_in_for_backups(customer)]
+
+
+def _way_in_for_backups(customer: str) -> Manifest:
+    """It reads and restores backups in the namespaces of customers, and has no business in any other."""
+    # No database can have a name with a colon.
+    return _object(customer, f"{_RBAC}/v1", "RoleBinding", "dbaas:backups") | {
+        "roleRef": {"apiGroup": _RBAC, "kind": "ClusterRole", "name": _BACKUPS_ROLE},
+        "subjects": [{"kind": "ServiceAccount", "namespace": "dbaas-system", "name": "backups"}],
+    }
 
 
 def access_to_password(database: Database) -> list[Manifest]:
