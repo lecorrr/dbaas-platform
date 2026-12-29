@@ -139,7 +139,11 @@ def _promote_postgresql(database: str, pod: str) -> None:
 
 
 def _promote_redis(database: str, pod: str) -> None:
-    """Sentinel takes the replica with the lowest priority. It asks for the priorities every ten seconds."""
+    """Sentinel takes the replica with the lowest priority. It asks for the priorities every ten seconds.
+
+    Nobody writes while the primary changes. Otherwise the old one goes on taking writes until it is told, the third
+    server goes on confirming them until it is told, and then both throw them away.
+    """
     old = primary(database)
     _redis_cli(pod, "config", "set", "replica-priority", "1")
 
@@ -147,10 +151,28 @@ def _promote_redis(database: str, pod: str) -> None:
         answer = _redis_cli(old, "-p", "26379", "--raw", "sentinel", "replicas", database).split("\n")
         return ("slave-priority", "1") in pairwise(answer)
 
+    def new_primary() -> list[str]:
+        return _redis_cli(old, "-p", "26379", "--raw", "sentinel", "get-master-addr-by-name", database).split()
+
     wait_until(is_known, f"the sentinel of {old} knows that {pod} is to be the primary")
+    before = new_primary()
+    # It ends by itself, in case something goes wrong here.
+    _redis_cli(old, "client", "pause", "10000", "write")
+    end = _offset(old)
+    wait_until(lambda: _offset(pod) >= end, f"{pod} has everything that {old} has")
     _redis_cli(old, "-p", "26379", "sentinel", "failover", database)
+    wait_until(lambda: new_primary() != before, f"the sentinels agree on {pod}")
+    # Sentinel does this too, but only after ten seconds. It sends the customers who are still connected away.
+    _redis_cli(old, "replicaof", *new_primary())
+    _redis_cli(old, "client", "unpause")
     wait_until(lambda: primary(database) == pod, f"{pod} is the primary")
     _redis_cli(pod, "config", "set", "replica-priority", "100")
+
+
+def _offset(pod: str) -> int:
+    """How much of the stream of writes a server has."""
+    fields = dict(line.split(":", 1) for line in _redis_cli(pod, "info", "replication").split() if ":" in line)
+    return int(fields["master_repl_offset"])
 
 
 _CONTENTS = {"postgresql": _postgresql_contents, "redis": _redis_contents}
