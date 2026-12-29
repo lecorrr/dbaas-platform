@@ -30,7 +30,7 @@ class FakeRedis:
 
     folder: Path
     now: datetime = NOON
-    state: State = field(default_factory=lambda: State("run-1", is_primary=True, lag_seconds=0))
+    state: State = field(default_factory=lambda: State("run-1", is_primary=True, lag_seconds=0, has_files=True))
     answers: bool = True
     rewrites: int = 0
     # What happens just before it is asked the next times.
@@ -41,6 +41,7 @@ class FakeRedis:
         self.confirmed: list[datetime] = []
         self._looks = 0
         self._base, self._log = 1, [1]
+        self._writes_to = self._name(1)
         self._stamped: datetime | None = None
         self._write_base(0)
         self._append(b"")
@@ -67,12 +68,24 @@ class FakeRedis:
 
     def begin_rewrite(self) -> None:
         self._log.append(self._log[-1] + 1)
-        self._stamped = None
-        self._append(b"")
+        self._begin_file(self._name(self._log[-1]))
         self._write_manifest()
-        self._snapshot = (self.now, len(self.confirmed))
+
+    def take_over_too_early(self) -> None:
+        """Another one was the primary, and this one has got everything from it, but only into its memory.
+
+        Until its first rewrite has ended, its files are those from before.
+        """
+        self.restart()
+        self.confirmed.append(self.now)
+        self._begin_file("temp-appendonly.aof.incr")
 
     def finish_rewrite(self) -> None:
+        if self._writes_to != self._name(self._log[-1]):
+            self._log.append(self._log[-1] + 1)
+            (self.folder / self._writes_to).rename(self.folder / self._name(self._log[-1]))
+            self._writes_to = self._name(self._log[-1])
+        self.state = replace(self.state, has_files=True)
         old = [self._name_of_base(), *(self._name(number) for number in self._log[:-1])]
         self._base += 1
         self._write_base(self._snapshot[1], self._snapshot[0])
@@ -101,8 +114,14 @@ class FakeRedis:
         self.folder.mkdir(exist_ok=True)
         (self.folder / self._name_of_base()).write_bytes(snapshot(created or self.now, writes))
 
+    def _begin_file(self, name: str) -> None:
+        self.state = replace(self.state, has_files=False)
+        self._snapshot = (self.now, len(self.confirmed))
+        self._writes_to, self._stamped = name, None
+        self._append(b"")
+
     def _append(self, content: bytes) -> None:
-        with (self.folder / self._name(self._log[-1])).open("ab") as file:
+        with (self.folder / self._writes_to).open("ab") as file:
             file.write(content)
 
     def _write_manifest(self) -> None:

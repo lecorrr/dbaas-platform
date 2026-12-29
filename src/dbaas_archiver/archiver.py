@@ -110,7 +110,7 @@ class Archiver:
             self._run, self._primary_since = state.run, now
         if self.held_bytes > self._source.most_held_bytes:
             self.end("too much of the disk is waiting to be sent")
-        if state and state.is_primary:
+        if state and state.is_primary and (self._sessions or state.has_files):
             self._follow(now)
         if self.has_more or state is None or now - self._sent >= _BETWEEN_PIECES:
             self._sent = now

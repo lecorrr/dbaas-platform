@@ -16,6 +16,9 @@ class State:
     is_primary: bool
     # How many seconds ago the best replica said last that it follows. None if there is no replica.
     lag_seconds: int | None
+    # Whether its files surely have all that is in its memory. After a full copy from a primary they are those from
+    # before it, until the first rewrite has ended, and INFO does not tell that rewrite from any other.
+    has_files: bool
 
 
 class Server:
@@ -54,4 +57,5 @@ def state_in(info: Mapping[str, Any]) -> State | None:
         run=info["run_id"],
         is_primary=info["role"] == "master",
         lag_seconds=min((each["lag"] for each in replicas if each["state"] == "online"), default=None),
+        has_files=info["aof_enabled"] == 1 and not (info["aof_rewrite_in_progress"] or info["aof_rewrite_scheduled"]),
     )

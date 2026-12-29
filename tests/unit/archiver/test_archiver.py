@@ -90,6 +90,24 @@ def test_a_new_primary_vouches_for_no_moment_before_it_was_the_primary(pod: Pod)
     assert_everything_delivered_can_be_restored(pod)
 
 
+def test_a_primary_whose_files_are_still_the_old_ones_vouches_for_nothing(pod: Pod) -> None:
+    """After a full copy they are, until the first rewrite has ended."""
+    pod.redis.write()
+    pod.round()
+    pod.redis.take_over_too_early()
+    for _ in range(5):
+        pod.redis.write()
+        pod.round()
+    assert pod.archiver.delivered == []
+    pod.redis.finish_rewrite()
+    for _ in range(3):
+        pod.redis.write()
+        pod.round()
+    (delivered,) = pod.archiver.delivered
+    assert (delivered.first, delivered.last) == (NOON + 10 * SECOND, NOON + 42 * SECOND)
+    assert_everything_delivered_can_be_restored(pod)
+
+
 @pytest.mark.parametrize(("lag", "vouched"), [(0, 3), (1, 3), (2, 3), (3, 4), (60, 61)])
 def test_a_primary_that_is_cut_off_vouches_only_for_the_time_before(pod: Pod, lag: int, vouched: int) -> None:
     for _ in range(30):

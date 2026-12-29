@@ -1,6 +1,7 @@
 import socket
 import time
 from collections.abc import Iterator
+from dataclasses import replace
 from threading import Thread
 
 import pytest
@@ -15,42 +16,53 @@ redis_version:8.12.2
 run_id:7b6cec13b619f4dc9214f10b8286ed38fc148ad0
 # Persistence
 loading:0
+aof_enabled:1
+aof_rewrite_in_progress:0
+aof_rewrite_scheduled:0
 # Replication
 role:master
 connected_slaves:2
 slave0:ip=10.43.106.60,port=6379,state=online,offset=3557652,lag=4,io-thread=0
 slave1:ip=10.43.216.178,port=6379,state=online,offset=3557652,lag=1,io-thread=0
 """
-RUN = "7b6cec13b619f4dc9214f10b8286ed38fc148ad0"
+STATE = State("7b6cec13b619f4dc9214f10b8286ed38fc148ad0", is_primary=True, lag_seconds=1, has_files=True)
 
 
-def state(info: str) -> State | None:
+def state(*changes: tuple[str, str]) -> State | None:
+    info = INFO
+    for old, new in changes:
+        assert old in info
+        info = info.replace(old, new)
     return state_in(parse_info(info))  # type: ignore[no-untyped-call]  # of redis-py, which reads the answer with it
 
 
 def test_a_primary_says_how_its_best_replica_is() -> None:
-    assert state(INFO) == State(RUN, is_primary=True, lag_seconds=1)
+    assert state() == STATE
 
 
 def test_a_replica_that_is_still_copying_does_not_count() -> None:
-    assert state(INFO.replace("state=online,offset=3557652,lag=1", "state=send_bulk,offset=0,lag=0")) == State(
-        RUN, is_primary=True, lag_seconds=4
-    )
+    copying = ("state=online,offset=3557652,lag=1", "state=send_bulk,offset=0,lag=0")
+    assert state(copying) == replace(STATE, lag_seconds=4)
 
 
 def test_a_primary_may_have_no_replica() -> None:
-    lines = [line for line in INFO.splitlines() if not line.startswith("slave")]
-    alone = "\n".join(lines).replace("connected_slaves:2", "connected_slaves:0")
-    assert state(alone) == State(RUN, is_primary=True, lag_seconds=None)
+    assert state(("connected_slaves:2", "connected_slaves:0")) == replace(STATE, lag_seconds=None)
 
 
 def test_a_replica_says_that_it_is_one() -> None:
-    replica = "run_id:abc\nloading:0\nrole:slave\nmaster_link_status:up\nconnected_slaves:0\n"
-    assert state(replica) == State("abc", is_primary=False, lag_seconds=None)
+    replica = [("role:master", "role:slave"), ("connected_slaves:2", "connected_slaves:0")]
+    assert state(*replica) == replace(STATE, is_primary=False, lag_seconds=None)
 
 
 def test_a_redis_that_is_still_reading_its_files_has_no_answer_yet() -> None:
-    assert state(INFO.replace("loading:0", "loading:1")) is None
+    assert state(("loading:0", "loading:1")) is None
+
+
+@pytest.mark.parametrize("name", ["aof_rewrite_in_progress", "aof_rewrite_scheduled"])
+def test_during_a_rewrite_nobody_knows_whether_the_files_have_everything(name: str) -> None:
+    """After a full copy they do not until the first one has ended, and INFO does not tell that from any other."""
+    assert state((f"{name}:0", f"{name}:1")) == replace(STATE, has_files=False)
+    assert state(("aof_enabled:1", "aof_enabled:0")) == replace(STATE, has_files=False)
 
 
 @pytest.fixture
