@@ -6,6 +6,7 @@ It outlives its database. The day on which a database is deleted by mistake is t
 from collections.abc import Mapping, Sequence, Set
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
+from enum import StrEnum
 from typing import Any
 
 from dbaas.core.model import API_VERSION, PLANS, Database, Engine, Manifest, Plan
@@ -33,6 +34,25 @@ class Range:
     bases: tuple[datetime, ...] = ()
 
 
+class Result(StrEnum):
+    EQUAL = "equal"
+    DIFFERENT = "different"
+    FAILED = "failed"
+
+
+@dataclass(frozen=True)
+class Check:
+    """A backup was restored twice: by itself, and from the one before it together with the log. `check` says why."""
+
+    at: datetime
+    backup: str
+    result: Result
+    # What is different, or why it failed.
+    message: str = ""
+    # How long the slower one of the two took.
+    seconds: int = 0
+
+
 @dataclass(frozen=True)
 class Archive:
     customer: str
@@ -45,6 +65,9 @@ class Archive:
     plan: Plan
     # The newest one comes first.
     ranges: tuple[Range, ...] = ()
+    # The newest backup that has one before it to be compared with. All of the log between them has arrived.
+    comparable: str = ""
+    check: Check | None = None
 
 
 class NotRestorableError(Exception):
@@ -55,7 +78,7 @@ class NotYetError(NotRestorableError):
     """It may still arrive."""
 
 
-def check(archive: Archive, order: Database) -> None:
+def require_same_kind(archive: Archive, order: Database) -> None:
     """Raises NotRestorableError if the order asks for another kind of database."""
     if (archive.engine, archive.version) != (order.engine, order.version):
         raise NotRestorableError(f"{archive.name} is a {archive.engine} {archive.version}")
@@ -112,7 +135,7 @@ def new_archive(database: Database) -> Manifest:
 
 
 def parse_archive(manifest: Mapping[str, Any]) -> Archive:
-    metadata = manifest["metadata"]
+    metadata, status = manifest["metadata"], manifest.get("status", {})
     return Archive(
         customer=metadata["namespace"],
         name=metadata["name"],
@@ -130,8 +153,20 @@ def parse_archive(manifest: Mapping[str, Any]) -> Archive:
                 lsn=each.get("lsn", ""),
                 bases=tuple(datetime.fromisoformat(base) for base in each.get("bases", [])),
             )
-            for each in manifest.get("status", {}).get("ranges", [])
+            for each in status.get("ranges", [])
         ),
+        comparable=status.get("comparable", ""),
+        check=_parse_check(status["check"]) if "check" in status else None,
+    )
+
+
+def _parse_check(fields: Mapping[str, Any]) -> Check:
+    return Check(
+        at=datetime.fromisoformat(fields["at"]),
+        backup=fields["backup"],
+        result=Result(fields["result"]),
+        message=fields.get("message", ""),
+        seconds=fields.get("seconds", 0),
     )
 
 
@@ -150,7 +185,13 @@ def status_of(archive: Archive, message: str) -> Manifest:
         )
         for each in archive.ranges
     ]
-    return _without_nothing({"ranges": ranges, "message": message})
+    check = fields_of(archive.check) if archive.check else None
+    return _without_nothing({"ranges": ranges, "comparable": archive.comparable, "check": check, "message": message})
+
+
+def fields_of(check: Check) -> Manifest:
+    fields = {"at": _text(check.at), "backup": check.backup, "result": check.result.value, "message": check.message}
+    return _without_nothing(fields | {"seconds": check.seconds})
 
 
 def lateness(archive: Archive, now: datetime) -> str:

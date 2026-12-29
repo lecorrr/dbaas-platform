@@ -18,6 +18,7 @@ spec:
         - {name: Engine, type: string, jsonPath: .spec.engine}
         - {name: From, type: string, jsonPath: ".status.ranges[0].from"}
         - {name: Until, type: string, jsonPath: ".status.ranges[0].until"}
+        - {name: Checked, type: string, jsonPath: .status.check.at}
         - {name: Message, type: string, jsonPath: .status.message}
       schema:
         openAPIV3Schema:
@@ -39,6 +40,22 @@ spec:
               type: object
               properties:
                 message: {type: string}
+                comparable:
+                  description: The newest backup that can be compared with the one before it.
+                  type: string
+                check:
+                  description: >-
+                    What came out when a backup was restored by itself, and once more from the one before it together
+                    with the log.
+                  type: object
+                  required: [at, backup, result]
+                  properties:
+                    at: {type: string, format: date-time}
+                    backup: {type: string}
+                    result: {type: string, enum: [equal, different, failed]}
+                    message: {type: string}
+                    # The slower one of the two.
+                    seconds: {type: integer}
                 ranges:
                   description: Every second in them can be restored. The newest one comes first.
                   type: array

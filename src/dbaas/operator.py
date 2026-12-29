@@ -170,7 +170,7 @@ class Operator:
         except NotFoundError as error:
             raise NotRestorableError(f"there is no archive {origin.archive}") from error
         found = archive.parse_archive(manifest)
-        archive.check(found, database)
+        archive.require_same_kind(found, database)
         if database.engine is Engine.REDIS:
             archive.range_with(found, origin.moment)
             return {}

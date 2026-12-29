@@ -8,15 +8,17 @@ from unit.core.examples import NOON, archive, database, identity
 
 from dbaas.core.archive import (
     Archive,
+    Check,
     NotRestorableError,
     NotYetError,
     Range,
-    check,
+    Result,
     choose,
     lateness,
     new_archive,
     parse_archive,
     range_with,
+    require_same_kind,
     status_of,
 )
 from dbaas.core.model import PLANS, Engine, Manifest
@@ -36,6 +38,16 @@ ranges = st.builds(
 )
 
 
+checks = st.builds(
+    Check,
+    at=moments,
+    backup=st.just("20261201T120002"),
+    result=st.sampled_from(Result),
+    message=st.sampled_from(["", "public.orders: 7 by itself, 8 with the log"]),
+    seconds=st.integers(0, 9999),
+)
+
+
 def in_kubernetes(written: Archive) -> Manifest:
     manifest = new_archive(ORDERS) | {"status": status_of(written, "")}
     manifest["metadata"]["uid"] = "uid-9"
@@ -52,9 +64,9 @@ def test_it_says_what_the_database_was() -> None:
     assert parse_archive(manifest) == EMPTY
 
 
-@given(st.lists(ranges, max_size=3))
-def test_what_is_written_can_be_read_again(some: list[Range]) -> None:
-    written = archive(ranges=tuple(some))
+@given(st.lists(ranges, max_size=3), st.none() | checks, st.sampled_from(["", "20261201T120002"]))
+def test_what_is_written_can_be_read_again(some: list[Range], check: Check | None, comparable: str) -> None:
+    written = archive(ranges=tuple(some), check=check, comparable=comparable)
     assert parse_archive(in_kubernetes(written)) == written
 
 
@@ -118,10 +130,10 @@ def test_a_new_archive_may_still_get_something(moment: datetime | None) -> None:
 )
 def test_a_database_is_restored_into_one_of_its_kind(order: dict[str, Any], message: str) -> None:
     alike: dict[str, Any] = {"engine": Engine.POSTGRESQL, "version": "18", "plan": PLANS["medium"]}
-    check(archive(plan=PLANS["medium"]), database(**alike))
-    check(archive(plan=PLANS["small"]), database(**alike))
+    require_same_kind(archive(plan=PLANS["medium"]), database(**alike))
+    require_same_kind(archive(plan=PLANS["small"]), database(**alike))
     with pytest.raises(NotRestorableError) as caught:
-        check(archive(plan=PLANS["medium"]), database(**alike | order))
+        require_same_kind(archive(plan=PLANS["medium"]), database(**alike | order))
     assert str(caught.value) == message
 
 
