@@ -34,6 +34,8 @@ def test_kubernetes_has_read_our_settings_on_every_server() -> None:
         settings = json.loads(answer)["kubeletconfig"]
         assert settings["nodeLeaseDurationSeconds"] == 12
         assert settings["crashLoopBackOff"] == {"maxContainerRestartPeriod": "10s"}
+        assert settings["imageGCHighThresholdPercent"] == 100
+        assert settings["evictionHard"] == {"imagefs.available": "0%", "nodefs.available": "0%"}
 
 
 def test_every_volume_of_a_server_has_a_name() -> None:
