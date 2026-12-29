@@ -41,7 +41,7 @@ def parts(engine: Engine) -> set[tuple[str, str, str]]:
     if engine is Engine.REDIS:
         ours += [*redis.server_services(example), *redis.customer_services(example), redis.initialised_mark(example)]
         ours += redis.secrets(example, customer_password="theirs", platform_password="ours")
-        ours += redis.workload(example, [], {})
+        ours += redis.workload(example, [], {}, "archiver:1")
         # What Kubernetes makes for a StatefulSet.
         others = {
             (kind, begin, f"-{number}")

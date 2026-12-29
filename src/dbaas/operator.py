@@ -6,6 +6,7 @@ could not find out again, so it can be stopped anywhere, and two of them can wor
 
 import asyncio
 import logging
+import os
 import secrets
 from collections import defaultdict
 from collections.abc import Awaitable, Callable, Mapping, Sequence, Set
@@ -45,6 +46,15 @@ type AskPrimary = Callable[[str], Awaitable[set[str] | None]]
 
 
 @dataclass(frozen=True)
+class InPods:
+    """What runs in the pods of a Redis and comes from us."""
+
+    # By file name.
+    scripts: Mapping[str, str]
+    archiver_image: str
+
+
+@dataclass(frozen=True)
 class RedisAccess:
     addresses: Sequence[str]
     password: str
@@ -56,13 +66,13 @@ class Operator:
         api: Kubernetes,
         ask_sentinel: AskSentinel,
         ask_primary: AskPrimary,
-        pod_scripts: Mapping[str, str],
+        in_pods: InPods,
         now: Callable[[], datetime] = lambda: datetime.now(UTC),
     ) -> None:
         self._api = api
         self._ask_sentinel = ask_sentinel
         self._ask_primary = ask_primary
-        self._pod_scripts = pod_scripts
+        self._in_pods = in_pods
         self._now = now
         # When which state of an order was carried out last.
         self._applied: dict[str, tuple[int, datetime]] = {}
@@ -145,7 +155,8 @@ class Operator:
         addresses = [service["spec"]["clusterIP"] for service in services]
         self._redis[database.uid] = RedisAccess(addresses, password_in(platform_secret))
         await self._apply(redis.customer_services(database))
-        await self._apply(redis.workload(database, addresses, self._pod_scripts))
+        workload = redis.workload(database, addresses, self._in_pods.scripts, self._in_pods.archiver_image)
+        await self._apply(workload)
 
     async def _look_into_postgres(self, pods: list[Pod], cluster: Manifest) -> tuple[list[Pod], str]:
         """Pods that are ready are not a database that is. Here is what else there is to know."""
@@ -195,7 +206,8 @@ def pod_scripts() -> dict[str, str]:
 
 async def _serve() -> None:
     async with kubernetes.from_inside() as api, httpx.AsyncClient(timeout=3) as http:
-        operator = Operator(api, sentinel.named_primary, partial(exporter.followers, http), pod_scripts())
+        in_pods = InPods(pod_scripts(), os.environ["ARCHIVER_IMAGE"])
+        operator = Operator(api, sentinel.named_primary, partial(exporter.followers, http), in_pods)
         await rounds.repeat(operator.round)
 
 

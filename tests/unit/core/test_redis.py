@@ -10,7 +10,7 @@ SINGLE = database(highly_available=False)
 
 
 def workload(**changes: Any) -> dict[str, Manifest]:
-    made = redis.workload(database(**changes), ADDRESSES, {"redis.sh": "echo hello"})
+    made = redis.workload(database(**changes), ADDRESSES, {"redis.sh": "echo hello"}, "archiver:1")
     return {each["kind"]: each for each in made}
 
 
@@ -29,7 +29,7 @@ def test_the_parts_of_a_database() -> None:
         *redis.customer_services(SINGLE),
         *redis.secrets(SINGLE, customer_password="theirs", platform_password="ours"),
         redis.initialised_mark(SINGLE),
-        *redis.workload(SINGLE, ADDRESSES[:1], {}),
+        *redis.workload(SINGLE, ADDRESSES[:1], {}, "archiver:1"),
     ]
     assert sorted(identity(each) for each in parts) == [
         "apps/v1 StatefulSet shop/carts",
@@ -49,7 +49,11 @@ def test_every_server_has_an_address_that_does_not_change_with_its_pod() -> None
     assert [each["metadata"]["name"] for each in services] == ["carts-0", "carts-1", "carts-2"]
     assert services[1]["spec"] == {
         "selector": {"statefulset.kubernetes.io/pod-name": "carts-1"},
-        "ports": [{"name": "redis", "port": 6379}, {"name": "sentinel", "port": 26379}],
+        "ports": [
+            {"name": "redis", "port": 6379},
+            {"name": "sentinel", "port": 26379},
+            {"name": "archiver", "port": 8080},
+        ],
         "publishNotReadyAddresses": True,
     }
     assert len(redis.server_services(SINGLE)) == 1
@@ -134,7 +138,7 @@ def test_the_settings_keep_what_customers_write() -> None:
 
 
 def test_every_server_runs_redis_and_a_sentinel() -> None:
-    both = containers()
+    both = {name: container for name, container in containers().items() if name != "archiver"}
     assert both.keys() == {"redis", "sentinel"}
     for name, each in both.items():
         assert each["command"] == ["/bin/sh", f"/platform/{name}.sh"]
@@ -145,7 +149,35 @@ def test_every_server_runs_redis_and_a_sentinel() -> None:
         ]
     assert both["redis"]["ports"] == [{"containerPort": 6379}]
     assert both["sentinel"]["ports"] == [{"containerPort": 26379}]
-    assert containers(highly_available=False).keys() == {"redis"}
+    assert containers(highly_available=False).keys() == {"redis", "archiver"}
+
+
+def test_beside_every_redis_is_one_who_sends_its_log_to_the_second_site() -> None:
+    archiver = containers()["archiver"]
+    settings = {each["name"]: each["value"] for each in archiver["env"][1:]}
+    assert archiver["env"][0] == {"name": "SERVER", "valueFrom": {"fieldRef": {"fieldPath": "metadata.name"}}}
+    assert settings == {
+        "ARCHIVE": "carts-uid-1",
+        "BUCKET": "shop",
+        "SECOND_SITE_URL": "https://10.43.0.20:8443",
+        "HAS_REPLICAS": "yes",
+        "MOST_HELD_BYTES": str(256 * 1024**2),
+        "PORT": "8080",
+    }
+    assert archiver["image"] == "archiver:1"
+    assert archiver["ports"] == [{"containerPort": 8080}]
+    assert archiver["livenessProbe"] == {
+        "httpGet": {"path": "/", "port": 8080},
+        "initialDelaySeconds": 30,
+        "periodSeconds": 20,
+        "timeoutSeconds": 5,
+    }
+    (without_replicas,) = (
+        each["value"]
+        for each in containers(highly_available=False)["archiver"]["env"]
+        if each["name"] == "HAS_REPLICAS"
+    )
+    assert without_replicas == "no"
 
 
 def test_only_redis_decides_whether_a_server_is_ready() -> None:
@@ -156,6 +188,7 @@ def test_only_redis_decides_whether_a_server_is_ready() -> None:
         "failureThreshold": 2,
     }
     assert "readinessProbe" not in containers()["sentinel"]
+    assert "readinessProbe" not in containers()["archiver"]
 
 
 def test_what_the_plan_promises_is_reserved() -> None:
@@ -163,6 +196,8 @@ def test_what_the_plan_promises_is_reserved() -> None:
     assert containers()["redis"]["resources"] == {"requests": reserved, "limits": reserved}
     little = {"cpu": "50m", "memory": "32Mi"}
     assert containers()["sentinel"]["resources"] == {"requests": little, "limits": little}
+    more = {"cpu": "100m", "memory": "96Mi"}
+    assert containers()["archiver"]["resources"] == {"requests": more, "limits": more}
 
 
 def test_each_server_is_on_a_computer_of_its_own_and_keeps_its_disk() -> None:
@@ -220,8 +255,15 @@ def test_files_are_where_the_scripts_look_for_them() -> None:
     shared = {"data": "/data", "platform": "/platform", "secrets": "/secrets"}
     assert mounts(containers()["sentinel"]) == shared
     assert mounts(containers()["redis"]) == shared | {"run": "/run/redis"}
+    assert containers()["archiver"]["volumeMounts"] == [
+        {"name": "data", "mountPath": "/data", "readOnly": True},
+        {"name": "secrets", "mountPath": "/secrets"},
+        {"name": "second-site", "mountPath": "/second-site"},
+    ]
     volumes = {each["name"]: each for each in workload()["StatefulSet"]["spec"]["template"]["spec"]["volumes"]}
     assert volumes["run"]["emptyDir"] == {"medium": "Memory", "sizeLimit": "1Mi"}
+    # A customer without this key has no backups, but databases.
+    assert volumes["second-site"]["secret"] == {"secretName": "second-site", "defaultMode": 0o440, "optional": True}
     assert volumes["secrets"]["projected"] == {
         "defaultMode": 0o440,
         "sources": [

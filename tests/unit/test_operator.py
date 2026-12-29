@@ -6,7 +6,7 @@ import pytest
 from unit.fake_kubernetes import FakeKubernetes, KilledError
 
 from dbaas.core.model import DATABASE_LABEL, POSTGRES_ROLE_LABEL, ROLE_LABEL, Manifest
-from dbaas.operator import Operator, pod_scripts
+from dbaas.operator import InPods, Operator, pod_scripts
 from dbaas.rounds import Work
 
 NOON = datetime(2026, 12, 1, 12, tzinfo=UTC)
@@ -41,7 +41,8 @@ class Platform:
         self.operator = self.another_operator()
 
     def another_operator(self) -> Operator:
-        return Operator(self.kubernetes.api(), self.sentinels.ask, self._followers, pod_scripts(), lambda: self.now)
+        in_pods = InPods(pod_scripts(), "archiver:1")
+        return Operator(self.kubernetes.api(), self.sentinels.ask, self._followers, in_pods, lambda: self.now)
 
     async def _followers(self, primary: str) -> set[str] | None:
         return self.followers[primary]

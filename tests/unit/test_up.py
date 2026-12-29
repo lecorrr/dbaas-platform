@@ -108,5 +108,6 @@ def test_what_is_deployed_is_of_this_version() -> None:
     """Otherwise "make up" waits for an image that nobody has, but only after it has built and loaded everything."""
     text = "\n".join(file.read_text() for file in (ROOT / "deploy" / "platform").glob("*.yaml"))
     images = re.findall(r"dbaas-platform/\S+", text)
-    assert images
-    assert set(images) == {f"dbaas-platform/operator:{version('dbaas-platform')}"}
+    assert {image.strip('"}') for image in images} == {
+        f"dbaas-platform/{name}:{version('dbaas-platform')}" for name in ("operator", "archiver")
+    }

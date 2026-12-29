@@ -2,14 +2,25 @@
 
 from collections.abc import Mapping, Sequence
 
-from dbaas.core.model import DATABASE_LABEL, ROLE_LABEL, Database, Manifest, Role, part_of
+from dbaas.core.model import (
+    DATABASE_LABEL,
+    ROLE_LABEL,
+    SECOND_SITE,
+    SECOND_SITE_URL,
+    Database,
+    Manifest,
+    Role,
+    part_of,
+)
 
 REDIS_PORT = 6379
 SENTINEL_PORT = 26379
+ARCHIVER_PORT = 8080
 PLATFORM_USER = "platform"
 CUSTOMER_USER = "customer"
 # What the official image runs as.
 _UID, _GID = 999, 1000
+_NO_RIGHTS = {"allowPrivilegeEscalation": False, "readOnlyRootFilesystem": True, "capabilities": {"drop": ["ALL"]}}
 
 
 def servers(database: Database) -> list[str]:
@@ -27,7 +38,11 @@ def server_services(database: Database) -> list[Manifest]:
         | {
             "spec": {
                 "selector": {"statefulset.kubernetes.io/pod-name": server},
-                "ports": [{"name": "redis", "port": REDIS_PORT}, {"name": "sentinel", "port": SENTINEL_PORT}],
+                "ports": [
+                    {"name": "redis", "port": REDIS_PORT},
+                    {"name": "sentinel", "port": SENTINEL_PORT},
+                    {"name": "archiver", "port": ARCHIVER_PORT},
+                ],
                 # The servers have to find each other before any of them is ready.
                 "publishNotReadyAddresses": True,
             }
@@ -77,7 +92,9 @@ def initialised_mark(database: Database) -> Manifest:
     return part_of(database, "v1", "ConfigMap", f"{database.name}-initialised") | {"data": {"initialised": "yes"}}
 
 
-def workload(database: Database, addresses: Sequence[str], scripts: Mapping[str, str]) -> list[Manifest]:
+def workload(
+    database: Database, addresses: Sequence[str], scripts: Mapping[str, str], archiver_image: str
+) -> list[Manifest]:
     """The servers themselves. The addresses are those of `server_services`, in the same order."""
     files = part_of(database, "v1", "ConfigMap", f"{database.name}-files") | {
         "data": {**scripts, "redis.conf": _settings(database)}
@@ -86,7 +103,7 @@ def workload(database: Database, addresses: Sequence[str], scripts: Mapping[str,
     budget = part_of(database, "policy/v1", "PodDisruptionBudget", database.name) | {
         "spec": {"maxUnavailable": 1, "selector": {"matchLabels": {DATABASE_LABEL: database.name}}}
     }
-    return [files, budget, _stateful_set(database, addresses)]
+    return [files, budget, _stateful_set(database, addresses, archiver_image)]
 
 
 def _settings(database: Database) -> str:
@@ -117,11 +134,11 @@ def _settings(database: Database) -> str:
     return "".join(f"{name} {value}\n" for name, value in settings.items())
 
 
-def _stateful_set(database: Database, addresses: Sequence[str]) -> Manifest:
+def _stateful_set(database: Database, addresses: Sequence[str], archiver_image: str) -> Manifest:
     labels = {DATABASE_LABEL: database.name}
-    containers = [_container(database, "redis", addresses)]
+    containers = [_container(database, "redis", addresses), _archiver(database, archiver_image)]
     if database.highly_available:
-        containers.append(_container(database, "sentinel", addresses))
+        containers.insert(1, _container(database, "sentinel", addresses))
     pod = {
         "automountServiceAccountToken": False,
         "enableServiceLinks": False,
@@ -144,6 +161,8 @@ def _stateful_set(database: Database, addresses: Sequence[str]) -> Manifest:
             {"name": "run", "emptyDir": {"medium": "Memory", "sizeLimit": "1Mi"}},
             {"name": "platform", "projected": {"sources": _platform_files(database)}},
             {"name": "secrets", "projected": {"defaultMode": 0o440, "sources": _passwords(database)}},
+            # Without this key there are no backups, but there is a database.
+            {"name": "second-site", "secret": {"secretName": SECOND_SITE, "defaultMode": 0o440, "optional": True}},
         ],
     }
     return part_of(database, "apps/v1", "StatefulSet", database.name) | {
@@ -184,11 +203,7 @@ def _container(database: Database, name: str, addresses: Sequence[str]) -> Manif
         ],
         "ports": [{"containerPort": REDIS_PORT if name == "redis" else SENTINEL_PORT}],
         "resources": {"requests": resources, "limits": resources},
-        "securityContext": {
-            "allowPrivilegeEscalation": False,
-            "readOnlyRootFilesystem": True,
-            "capabilities": {"drop": ["ALL"]},
-        },
+        "securityContext": _NO_RIGHTS,
         "volumeMounts": [
             {"name": "data", "mountPath": "/data"},
             {"name": "platform", "mountPath": "/platform"},
@@ -204,6 +219,42 @@ def _container(database: Database, name: str, addresses: Sequence[str]) -> Manif
             "failureThreshold": 2,
         }
     return container
+
+
+def _archiver(database: Database, image: str) -> Manifest:
+    """`src/dbaas_archiver` sends everything that is written here to the second site, if this is the primary."""
+    settings = {
+        "ARCHIVE": database.archive,
+        "BUCKET": database.customer,
+        "SECOND_SITE_URL": SECOND_SITE_URL,
+        "HAS_REPLICAS": "yes" if database.highly_available else "no",
+        # Redis itself needs up to two thirds of the disk while it rewrites its log.
+        "MOST_HELD_BYTES": str(database.plan.disk_gib * 1024**3 // 4),
+        "PORT": str(ARCHIVER_PORT),
+    }
+    resources = {"cpu": "100m", "memory": "96Mi"}
+    return {
+        "name": "archiver",
+        "image": image,
+        "env": [
+            {"name": "SERVER", "valueFrom": {"fieldRef": {"fieldPath": "metadata.name"}}},
+            *({"name": name, "value": value} for name, value in settings.items()),
+        ],
+        "ports": [{"containerPort": ARCHIVER_PORT}],
+        "resources": {"requests": resources, "limits": resources},
+        "securityContext": _NO_RIGHTS,
+        "livenessProbe": {
+            "httpGet": {"path": "/", "port": ARCHIVER_PORT},
+            "initialDelaySeconds": 30,
+            "periodSeconds": 20,
+            "timeoutSeconds": 5,
+        },
+        "volumeMounts": [
+            {"name": "data", "mountPath": "/data", "readOnly": True},
+            {"name": "secrets", "mountPath": "/secrets"},
+            {"name": "second-site", "mountPath": "/second-site"},
+        ],
+    }
 
 
 def _platform_files(database: Database) -> list[Manifest]:

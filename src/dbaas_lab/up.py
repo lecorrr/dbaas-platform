@@ -6,7 +6,7 @@ import json
 import shutil
 import time
 import urllib.request
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -65,7 +65,7 @@ def up() -> None:
     _step("boundaries", _wait_for_boundaries)
     _step("second site", _invite_customers)
     _step("postgresql", _install_cloudnative_pg)
-    _step("platform", lambda: _install_platform(own["operator"]))
+    _step("platform", lambda: _install_platform(own))
     for customer in customers.CUSTOMERS:
         _step(customer, lambda customer=customer: customers.admit(customer))  # type: ignore[misc]
 
@@ -186,10 +186,11 @@ def _introduce(program: str, secret: str) -> str:
     return base64.b64encode(chain.encode()).decode()
 
 
-def _install_platform(operator_image: str) -> None:
+def _install_platform(own_images: Mapping[str, str]) -> None:
     manifests = "\n---\n".join(file.read_text() for file in sorted(_PLATFORM.glob("*.yaml")))
-    # What runs here is not a released image but the one that was just built.
-    manifests = manifests.replace(f"dbaas-platform/operator:{version('dbaas-platform')}", operator_image)
+    # What runs here are not the released images but those that were just built.
+    for name, image in own_images.items():
+        manifests = manifests.replace(f"dbaas-platform/{name}:{version('dbaas-platform')}", image)
     servers.kubectl("apply", "--server-side", "--force-conflicts", "--filename=-", stdin=manifests)
     for deployment in ("operator", "backups"):
         _wait_for("dbaas-system", deployment)
