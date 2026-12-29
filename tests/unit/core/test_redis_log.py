@@ -25,9 +25,20 @@ def report(*sessions: Range, message: str = "") -> Report:
 def test_a_session_is_a_range_that_begins_with_its_base() -> None:
     text = {
         "sessions": [{"name": "one", "from": "2026-12-01T12:00:00+00:00", "until": "2026-12-01T12:01:00+00:00"}],
+        "comparable": "zero",
         "message": "nobody there",
     }
-    assert parse_report(text) == Report((session(0 * MINUTE, 1 * MINUTE),), "nobody there")
+    assert parse_report(text) == Report((session(0 * MINUTE, 1 * MINUTE),), "nobody there", "zero")
+
+
+def test_the_newest_base_that_can_be_compared_is_remembered() -> None:
+    older, newer = "20261201T120000000000Z-carts-1", "20261201T130000000000Z-carts-0"
+    archive = extended(EMPTY, [report(), Report((), "", newer), Report((), "", older)])
+    assert archive.comparable == newer
+    # The archivers forget it when they are started anew.
+    assert extended(archive, [report(), Report((), "", older)]).comparable == newer
+    assert extended(archive, []).comparable == newer
+    assert extended(EMPTY, [report()]).comparable == ""
 
 
 def test_sessions_without_a_second_between_them_are_one_range() -> None:

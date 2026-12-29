@@ -94,6 +94,14 @@ def leading_to(there: Sequence[Session], moment: datetime | None) -> Session | N
     return None
 
 
+def up_to(session: Session, position: int) -> Session | None:
+    """The base, and just as much of the log as is needed to get to this byte. None if that has not arrived."""
+    for number, piece in enumerate(session.pieces, start=1):
+        if piece.end >= position:
+            return replace(session, pieces=session.pieces[:number])
+    return session if position == 0 else None
+
+
 def _without_gaps(pieces: Sequence[Piece]) -> tuple[Piece, ...]:
     """What comes after a gap is worth nothing."""
     ordered: list[Piece] = []

@@ -82,6 +82,8 @@ class Archiver:
         # There are two of them while the base of the newer one is on its way.
         self._sessions: list[Session] = []
         self._delivered: dict[str, Delivered] = {}
+        # The last session whose base can be compared with the one before it: that one and its log have arrived, too.
+        self.comparable = ""
         self.is_done = True
 
     @property
@@ -160,7 +162,7 @@ class Archiver:
             if newest.name in self._delivered and former.last and former.last >= newest.first:
                 log.info("%s ends: the next one has arrived", former.name)
                 former.close()
-                self._sessions = [newest]
+                self._sessions, self.comparable = [newest], newest.name
 
     def _confirmed_until(self, state: State | None, now: datetime) -> datetime | None:
         """Until the end of this second everything that was confirmed is in the files.

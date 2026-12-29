@@ -74,7 +74,19 @@ def test_the_report_says_what_can_be_restored(pod: Pod) -> None:
     pod.redis.script = [go_on, go_on, go_on, pod.redis.become_replica, stopping.set]
     program.run(stopping)
     session = {"name": "20261201T120005000000Z-carts-1", "from": "2026-12-01T12:00:00+00:00"}
-    assert report(program) == {"sessions": [session | {"until": "2026-12-01T12:00:07+00:00"}], "message": ""}
+    assert report(program) == {
+        "sessions": [session | {"until": "2026-12-01T12:00:07+00:00"}],
+        "comparable": "",
+        "message": "",
+    }
+
+
+def test_the_report_says_which_base_can_be_compared_with_the_one_before_it(pod: Pod) -> None:
+    pod.round()
+    pod.redis.rewrite()
+    for _ in range(3):
+        pod.round()
+    assert report(Worker(pod.archiver))["comparable"] == pod.archiver.delivered[1].session
 
 
 def test_the_report_says_what_is_wrong(pod: Pod) -> None:
@@ -117,7 +129,7 @@ def test_whoever_asks_gets_the_report(pod: Pod, monkeypatch: pytest.MonkeyPatch)
     program = Worker(pod.archiver)
     server = worker.answer(program.report, port=0)
     try:
-        assert ask(server.server_port) == (200, b'{"sessions": [], "message": ""}')
+        assert ask(server.server_port) == (200, b'{"sessions": [], "comparable": "", "message": ""}')
         monkeypatch.setattr(worker, "_STUCK_SECONDS", -1)
         assert ask(server.server_port) == (503, b"")
     finally:

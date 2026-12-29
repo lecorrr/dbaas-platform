@@ -60,7 +60,8 @@ class Worker:
             {"name": each.session, "from": each.first.isoformat(), "until": each.last.isoformat()}
             for each in self._archiver.delivered
         ]
-        return json.dumps({"sessions": sessions, "message": self._message}).encode()
+        report = {"sessions": sessions, "comparable": self._archiver.comparable, "message": self._message}
+        return json.dumps(report).encode()
 
 
 def answer(report: Callable[[], bytes | None], port: int) -> HTTPServer:

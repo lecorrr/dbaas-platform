@@ -22,6 +22,8 @@ class Report:
     sessions: tuple[Range, ...]
     # What is wrong there just now, or nothing.
     message: str
+    # The last session whose base can be compared with the one before it, or nothing.
+    comparable: str = ""
 
 
 def parse_report(report: Mapping[str, Any]) -> Report:
@@ -29,7 +31,7 @@ def parse_report(report: Mapping[str, Any]) -> Report:
     for each in report["sessions"]:
         first, last = datetime.fromisoformat(each["from"]), datetime.fromisoformat(each["until"])
         sessions.append(Range(first, last, bases=(first,)))
-    return Report(tuple(sessions), report["message"])
+    return Report(tuple(sessions), report["message"], report["comparable"])
 
 
 def extended(archive: Archive, reports: Sequence[Report]) -> Archive:
@@ -41,7 +43,9 @@ def extended(archive: Archive, reports: Sequence[Report]) -> Archive:
             ranges.append(_joined(ranges.pop(), each))
         else:
             ranges.append(each)
-    return replace(archive, ranges=tuple(reversed(ranges)))
+    # The names begin with the time.
+    comparable = max([archive.comparable, *(report.comparable for report in reports)])
+    return replace(archive, ranges=tuple(reversed(ranges)), comparable=comparable)
 
 
 def _joined(one: Range, other: Range) -> Range:

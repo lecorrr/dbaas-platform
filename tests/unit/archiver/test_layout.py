@@ -3,7 +3,7 @@ from datetime import timedelta
 import pytest
 from unit.archiver.fakes import ARCHIVE, NOON, SERVER
 
-from dbaas_archiver.layout import Folder, Piece, Session, leading_to, new_folder, sessions
+from dbaas_archiver.layout import Folder, Piece, Session, leading_to, new_folder, sessions, up_to
 
 SECONDS = timedelta(seconds=1)
 FOLDER = new_folder(ARCHIVE, SERVER, NOON + timedelta(milliseconds=250))
@@ -105,6 +105,20 @@ def test_a_new_primary_whose_log_is_still_on_its_way_knows_less_than_the_one_bef
     before = leading_to(sessions(arrived), None)
     after = leading_to(sessions([*arrived, new.piece(5000, 5100, promoted)]), None)
     assert (before and before.name, after and after.name) == (FOLDER.session, new.session)
+
+
+@pytest.mark.parametrize(("position", "pieces"), [(0, 1), (100, 1), (101, 2), (350, 3)])
+def test_a_place_in_the_log_needs_only_the_log_before_it(position: int, pieces: int) -> None:
+    session = up_to(sessions(names())[0], position)
+    assert session
+    assert [piece.name for piece in session.pieces] == names()[1 : pieces + 1]
+
+
+def test_a_place_in_the_log_that_has_not_arrived_is_not_there() -> None:
+    assert up_to(sessions(names())[0], 351) is None
+    (only_a_base,) = sessions(names()[:1])
+    assert up_to(only_a_base, 0) == only_a_base
+    assert up_to(only_a_base, 1) is None
 
 
 def test_where_nothing_has_arrived_nothing_can_be_restored() -> None:
