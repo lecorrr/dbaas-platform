@@ -94,6 +94,26 @@ def connect(account: str, secret: str) -> "S3Client":
     )
 
 
+def hang() -> None:
+    """From now on it takes connections and never answers. Returns when nobody is led there any more."""
+    run(["docker", "pause", CONTAINER])
+    wait_until(lambda: not is_reachable(), "the way to the second site is shut", 15)
+
+
+def go_on() -> None:
+    """If it hangs. Returns when the databases get there again."""
+    if run(["docker", "inspect", "--format={{.State.Paused}}", CONTAINER]).strip() == "true":
+        run(["docker", "unpause", CONTAINER])
+    wait_until(is_reachable, "the way to the second site is open again", 30)
+
+
+def is_reachable() -> bool:
+    """For the databases. The platform shuts the way there when the second site does not answer."""
+    (endpoint,) = servers.read("endpointslice", "second-site", "--namespace=dbaas-system")["endpoints"]
+    ready: bool = endpoint["conditions"]["ready"]
+    return ready
+
+
 def _make_bucket(administrator: "S3Client", name: str) -> None:
     try:
         administrator.create_bucket(Bucket=name, ObjectLockEnabledForBucket=True)

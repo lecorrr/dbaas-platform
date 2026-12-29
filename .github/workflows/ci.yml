@@ -65,6 +65,7 @@ jobs:
       - run: make drill NAME=much-at-once
       - run: make drill NAME=primary-hangs
       - run: make drill NAME=disk-lost
+      - run: make drill NAME=second-site-hangs
       - run: make drill NAME=server-dies
       - run: make drill NAME=server-hangs
       - run: make drill NAME=server-cut-off

@@ -13,7 +13,7 @@ from itertools import pairwise
 from dbaas.core.model import DATABASE_LABEL, Engine
 from dbaas.kubernetes import KubernetesError, from_kubeconfig
 from dbaas.orders import NotReadyError, Order, Orders
-from dbaas_lab import roles, servers, writers
+from dbaas_lab import roles, second_site, servers, writers
 from dbaas_lab.customer import CONFIRMED
 from dbaas_lab.customers import SHOP, kubeconfig
 from dbaas_lab.shell import LabError, run, wait_until
@@ -119,12 +119,13 @@ def order_databases() -> None:
 
 
 def _wait_until_whole() -> None:
-    def whole() -> bool:
-        databases = servers.read("databases", f"--namespace={SHOP}")["items"]
-        phases = {each["metadata"]["name"]: each.get("status", {}).get("phase") for each in databases}
-        return all(phases[name] == "Ready" for name in DATABASES.values())
+    wait_until(_is_whole, "all servers of both databases work", _RECOVERY_S)
 
-    wait_until(whole, "all servers of both databases work", _RECOVERY_S)
+
+def _is_whole() -> bool:
+    databases = servers.read("databases", f"--namespace={SHOP}")["items"]
+    phases = {each["metadata"]["name"]: each.get("status", {}).get("phase") for each in databases}
+    return all(phases[name] == "Ready" for name in DATABASES.values())
 
 
 def _check_primaries(victim: str) -> None:
@@ -174,6 +175,14 @@ def _switch_over(victim: str) -> None:
     """Both databases at once."""
     with ThreadPoolExecutor() as pool:
         list(pool.map(lambda engine: roles.move_primary(engine, DATABASES[engine], _next(victim)), DATABASES))
+
+
+def _switch_over_without_second_site(victim: str) -> None:
+    second_site.hang()
+    _switch_over(victim)
+    # The former primary of PostgreSQL has log that nobody takes. It has to come back all the same.
+    wait_until(lambda: not _is_whole(), "something is missing", 10)
+    _wait_until_whole()
 
 
 def _kill_primaries(victim: str) -> None:
@@ -305,6 +314,11 @@ DRILLS = {
         "Both primaries hang: their processes are there and answer nobody", _stop_primaries, repair_it=_wake_primaries
     ),
     "disk-lost": Drill("Both primaries lose their disk with everything on it", _lose_disks, repair_it=_give_up_disk),
+    "second-site-hangs": Drill(
+        "The second site hangs, and then both primaries move to another server",
+        _switch_over_without_second_site,
+        repair_it=lambda _: second_site.go_on(),
+    ),
     "server-dies": Drill(
         "The server with both primaries loses its power",
         _cut_power,
