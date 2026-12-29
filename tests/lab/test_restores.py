@@ -2,7 +2,7 @@
 
 import asyncio
 from collections.abc import Callable, Iterator
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from functools import partial
 from pathlib import Path
 from typing import NamedTuple
@@ -80,6 +80,23 @@ def test_everything_until_the_end_of_that_second_comes_back_and_nothing_after(sh
     assert content.read(roles.primary(NEW)).split() == [each for each in written if each <= moment]
     old_uri, new_uri = (dbaas(shop, "uri", name) for name in (content.database, NEW))
     assert old_uri.partition("@")[0] != new_uri.partition("@")[0]
+
+
+def test_a_moment_after_which_nobody_has_written_comes_back_too(shop: Path) -> None:
+    """PostgreSQL stops in front of the first commit after the wanted second. If there is none, it does not start."""
+    old = roles.primary("orders")
+    ROWS.delete(old)
+    roles.psql(old, "CREATE TABLE lab_test AS SELECT now() AS written")
+    created = datetime.now(UTC)
+
+    def has_been_quiet() -> bool:
+        newest = archive_of("orders").ranges[0]
+        return newest.marked is not None and created < newest.marked < newest.last - timedelta(seconds=10)
+
+    wait_until(has_been_quiet, "nobody writes any more", 180)
+    moment = archive_of("orders").ranges[0].last
+    dbaas(shop, "restore", "orders", f"--as={NEW}", f"--to={moment.isoformat()}", "--single")
+    assert ROWS.read(roles.primary(NEW)) == ROWS.read(old)
 
 
 def test_a_deleted_database_comes_back_with_the_last_thing_that_was_written(shop: Path) -> None:
