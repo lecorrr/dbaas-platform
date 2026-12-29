@@ -66,8 +66,8 @@ def _list_drills() -> None:
 def _drill(name: str) -> None:
     results = drill(name)
     print(in_words(results))
-    if any(result.confirmed_lost for result in results.values()):
-        sys.exit("dbaas-lab: confirmed writes are lost")
+    if not all(each.is_as_promised for each in results.values()):
+        sys.exit("dbaas-lab: more confirmed writes are lost than may be")
 
 
 def _purge() -> None:

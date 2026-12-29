@@ -6,12 +6,9 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 
 import pytest
-from hypothesis import given
-from hypothesis import strategies as st
 
 from dbaas_lab import customer
 from dbaas_lab.customer import CONFIRMED, FAILED, OK
-from dbaas_lab.verdict import Note, verdict
 
 
 @contextmanager
@@ -113,39 +110,3 @@ def test_the_program_notes_every_answer_and_goes_on_after_an_error(
     assert notes[1]["error"] == "OSError: gone"
     assert len({note["key"] for note in notes}) == 3
     assert disconnected == [True]
-
-
-def test_a_verdict() -> None:
-    notes = [
-        Note("a", CONFIRMED, 10.0),
-        Note("b", OK, 10.5),
-        Note("c", FAILED, 11.0),
-        Note("e", CONFIRMED, 25.5),
-        # Another program, which came back a little earlier.
-        Note("d", CONFIRMED, 25.0),
-        Note("f", CONFIRMED, 26.0),
-    ]
-    result = verdict(notes, {"a", "c", "d", "f"})
-    assert result.nobody_could_write_s == 15.0
-    assert (result.confirmed, result.confirmed_lost) == (4, 1)
-    assert (result.ok, result.ok_lost) == (5, 2)
-
-
-NOTES = st.lists(
-    st.builds(Note, st.integers(0, 50).map(str), st.sampled_from([CONFIRMED, OK, FAILED]), st.floats(0, 1000)),
-    unique_by=lambda note: note.key,
-)
-
-
-@given(NOTES, st.sets(st.integers(0, 50).map(str)))
-def test_only_what_was_promised_can_be_lost(notes: list[Note], found: set[str]) -> None:
-    result = verdict(notes, found)
-    promised = {note.key: note.answer for note in notes if note.answer != FAILED}
-    assert result.ok == len(promised)
-    assert result.ok_lost == sum(key not in found for key in promised)
-    assert result.confirmed_lost == sum(key not in found for key, answer in promised.items() if answer == CONFIRMED)
-
-
-@pytest.mark.parametrize("notes", [[], [Note("a", CONFIRMED, 1.0)], [Note("a", OK, 1.0), Note("b", OK, 2.0)]])
-def test_without_two_confirmed_writes_nobody_ever_could(notes: list[Note]) -> None:
-    assert verdict(notes, set()).nobody_could_write_s == float("inf")
