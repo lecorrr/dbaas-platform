@@ -186,7 +186,7 @@ def parse_pod(manifest: Mapping[str, Any]) -> Pod:
     role = labels.get(ROLE_LABEL) or labels.get(POSTGRES_ROLE_LABEL)
     placed = conditions.get("PodScheduled", {})
     unscheduled = None
-    if placed.get("status") == "False":
+    if placed.get("status") == "False" and placed["reason"] == "Unschedulable":
         # The first sentence says what is missing. The rest is about other ways that the scheduler has tried.
         reason = placed["message"].partition(". ")[0]
         unscheduled = Unscheduled(reason, datetime.fromisoformat(placed["lastTransitionTime"]))

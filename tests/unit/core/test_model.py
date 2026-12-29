@@ -126,6 +126,7 @@ def test_a_pod_without_a_place_says_why_and_since_when() -> None:
     condition = {
         "type": "PodScheduled",
         "status": "False",
+        "reason": "Unschedulable",
         "message": "0/3 nodes are available: 3 Insufficient memory. preemption: 0/3 nodes are available: 3 No victims.",
         "lastTransitionTime": "2026-12-01T12:00:00Z",
     }
@@ -135,6 +136,18 @@ def test_a_pod_without_a_place_says_why_and_since_when() -> None:
     )
     placed = condition | {"status": "True"}
     assert parse_pod(pod_manifest(status={"conditions": [placed]})).unscheduled is None
+
+
+def test_a_mishap_of_the_scheduler_is_no_lack_of_room() -> None:
+    """It tries again at once. Its words are about its own work, and nobody who reads them could do anything."""
+    condition = {
+        "type": "PodScheduled",
+        "status": "False",
+        "reason": "SchedulerError",
+        "message": 'running PreBind plugin "VolumeBinding": the object has been modified',
+        "lastTransitionTime": "2026-12-01T12:00:00Z",
+    }
+    assert parse_pod(pod_manifest(status={"conditions": [condition]})).unscheduled is None
 
 
 FAILED = {"terminated": {"exitCode": 1, "message": "the second site has nothing of carts-0a1b2c3d"}}

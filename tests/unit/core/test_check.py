@@ -97,6 +97,7 @@ def test_a_check_without_a_place_says_nothing_about_the_backup() -> None:
     full = {
         "type": "PodScheduled",
         "status": "False",
+        "reason": "Unschedulable",
         "message": "0/3 nodes are available: 3 Insufficient memory. preemption: not eligible",
         "lastTransitionTime": "2026-12-01T12:00:00Z",
     }

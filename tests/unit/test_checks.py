@@ -83,7 +83,8 @@ class Site(Clock):
             pod = self.kubernetes.get("pods", name)
             if self.is_full:
                 since = pod["metadata"]["creationTimestamp"]
-                placed = {"type": "PodScheduled", "status": "False", "message": FULL, "lastTransitionTime": since}
+                full = {"reason": "Unschedulable", "message": FULL, "lastTransitionTime": since}
+                placed = {"type": "PodScheduled", "status": "False", **full}
                 pod["status"] = {"phase": "Pending", "conditions": [placed]}
             else:
                 ended = {"exitCode": 0 if self.phase == "Succeeded" else 1, "message": self.words}
