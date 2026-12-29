@@ -18,7 +18,9 @@ _TRANSACTIONS = "SELECT statement_timestamp(), pg_catalog.pg_current_snapshot():
 _LOG_STATE = """
 SELECT statement_timestamp(), pg_catalog.pg_current_snapshot()::text,
        coalesce(substring(last_archived_wal FROM '^([0-9A-F]{24})(?:[.][0-9A-F]{8}[.]backup)?$'), ''),
-       pg_catalog.pg_walfile_name(pg_catalog.pg_current_wal_lsn())
+       pg_catalog.pg_walfile_name(pg_catalog.pg_current_wal_lsn()),
+       (SELECT count(*) FROM pg_catalog.pg_ls_archive_statusdir() WHERE name LIKE '%.ready'),
+       (SELECT setting::int FROM pg_catalog.pg_settings WHERE name = 'archive_timeout')
 FROM pg_catalog.pg_stat_archiver
 """
 _MARK = """

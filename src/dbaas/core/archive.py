@@ -53,6 +53,18 @@ class Check:
     seconds: int = 0
 
 
+class Delivery(StrEnum):
+    """What becomes of the log of a PostgreSQL. `delivery` decides that, and the operator does it."""
+
+    WORKS = "works"
+    # The second site does not take it just now, and the primary keeps it.
+    WAITS = "waits"
+    # The primary throws it away.
+    GIVEN_UP = "given up"
+    # It shall be delivered again. PostgreSQL has not heard of that yet.
+    RESUMES = "resumes"
+
+
 @dataclass(frozen=True)
 class Archive:
     customer: str
@@ -68,6 +80,12 @@ class Archive:
     # The newest backup that has one before it to be compared with. All of the log between them has arrived.
     comparable: str = ""
     check: Check | None = None
+    delivery: Delivery = Delivery.WORKS
+    # Since when it is no longer as it should be.
+    since: datetime | None = None
+    # The first file of the log of which it is certain that all later ones get to the second site. Empty if the log was
+    # never given up.
+    whole_from: str = ""
 
 
 class NotRestorableError(Exception):
@@ -157,6 +175,9 @@ def parse_archive(manifest: Mapping[str, Any]) -> Archive:
         ),
         comparable=status.get("comparable", ""),
         check=_parse_check(status["check"]) if "check" in status else None,
+        delivery=Delivery(status.get("delivery", Delivery.WORKS)),
+        since=datetime.fromisoformat(status["since"]) if "since" in status else None,
+        whole_from=status.get("wholeFrom", ""),
     )
 
 
@@ -185,8 +206,17 @@ def status_of(archive: Archive, message: str) -> Manifest:
         )
         for each in archive.ranges
     ]
-    check = fields_of(archive.check) if archive.check else None
-    return _without_nothing({"ranges": ranges, "comparable": archive.comparable, "check": check, "message": message})
+    return _without_nothing(
+        {
+            "ranges": ranges,
+            "comparable": archive.comparable,
+            "check": fields_of(archive.check) if archive.check else None,
+            "delivery": "" if archive.delivery is Delivery.WORKS else archive.delivery.value,
+            "since": _text(archive.since),
+            "wholeFrom": archive.whole_from,
+            "message": message,
+        }
+    )
 
 
 def fields_of(check: Check) -> Manifest:

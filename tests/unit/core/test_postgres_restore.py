@@ -61,7 +61,8 @@ class Primary:
 
     def look(self) -> None:
         if self.mark:
-            state = LogState(self.now, f"{self.transaction + 1}:{self.transaction + 1}:", file(7), file(8))
+            transactions = f"{self.transaction + 1}:{self.transaction + 1}:"
+            state = LogState(self.now, transactions, archived=file(7), present=file(8), waiting=0, closes_after=60)
             self.archive = extended(self.archive, self.base_backups, self.mark, state)
 
     def make_base_backup(self) -> None:
@@ -152,6 +153,18 @@ def test_a_restore_reads_as_little_of_the_log_as_possible() -> None:
     # By its number PostgreSQL would want the history of a timeline, too. That is written once and expires after nine
     # days, and many a primary lives longer.
     assert {target["targetTLI"] for target in targets.values()} == {"latest"}
+
+
+def test_a_restore_never_begins_before_log_that_was_thrown_away() -> None:
+    """The primary is the same one before and after that, so the ranges have the same timeline."""
+    old, new = Range(NOON, NOON + 60 * SECOND, 3), Range(NOON + 100 * SECOND, NOON + 190 * SECOND, 3)
+    both = archive(ranges=(new, old))
+    backups = [base_backup(at * SECOND) for at in (0, 40, 80, 100)]
+    for second, expected in {60: "40", 100: "100", 190: "100"}.items():
+        found = beginning(both, backups, NOON + second * SECOND)
+        assert found["bootstrap"]["recovery"]["recoveryTarget"]["backupID"] == expected
+    with pytest.raises(NotRestorableError, match="the base backup for 2026-12-01T12:01:40Z is gone"):
+        beginning(both, backups[:3], NOON + 100 * SECOND)
 
 
 def test_without_a_moment_it_is_everything_that_is_there() -> None:

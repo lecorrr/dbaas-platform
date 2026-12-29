@@ -40,6 +40,18 @@ spec:
               type: object
               properties:
                 message: {type: string}
+                delivery:
+                  description: >-
+                    Of a PostgreSQL whose log does not get to the second site as it should. It waits on the disk of the
+                    primary, or is given up and thrown away, or resumes because the second site is back.
+                  type: string
+                  enum: [waits, given up, resumes]
+                since:
+                  description: Since when the delivery is like that.
+                  type: string
+                  format: date-time
+                # Of the log, after it was given up. src/dbaas/core/archive.py says what it means.
+                wholeFrom: {type: string}
                 comparable:
                   description: The newest backup that can be compared with the one before it.
                   type: string

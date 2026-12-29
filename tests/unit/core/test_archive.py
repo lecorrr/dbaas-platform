@@ -1,3 +1,4 @@
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -9,6 +10,7 @@ from unit.core.examples import NOON, archive, database, identity
 from dbaas.core.archive import (
     Archive,
     Check,
+    Delivery,
     NotRestorableError,
     NotYetError,
     Range,
@@ -64,9 +66,21 @@ def test_it_says_what_the_database_was() -> None:
     assert parse_archive(manifest) == EMPTY
 
 
-@given(st.lists(ranges, max_size=3), st.none() | checks, st.sampled_from(["", "20261201T120002"]))
-def test_what_is_written_can_be_read_again(some: list[Range], check: Check | None, comparable: str) -> None:
-    written = archive(ranges=tuple(some), check=check, comparable=comparable)
+@given(
+    st.lists(ranges, max_size=3),
+    st.none() | checks,
+    st.sampled_from(["", "20261201T120002"]),
+    st.sampled_from(Delivery),
+    st.sampled_from(["", "000000030000000000000012"]),
+)
+def test_what_is_written_can_be_read_again(
+    some: list[Range], check: Check | None, comparable: str, delivery: Delivery, whole_from: str
+) -> None:
+    written = replace(
+        archive(ranges=tuple(some), check=check, comparable=comparable, whole_from=whole_from),
+        delivery=delivery,
+        since=None if delivery is Delivery.WORKS else NOON,
+    )
     assert parse_archive(in_kubernetes(written)) == written
 
 

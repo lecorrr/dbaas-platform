@@ -6,7 +6,7 @@ import pytest
 from unit.core import examples
 from unit.core.examples import NOON, identity
 
-from dbaas.core.archive import Archive, Range
+from dbaas.core.archive import Archive, Delivery, Range
 from dbaas.core.model import Manifest
 from dbaas.core.postgres_log import (
     BaseBackup,
@@ -14,6 +14,7 @@ from dbaas.core.postgres_log import (
     Mark,
     comparable,
     extended,
+    goes_on,
     is_file_overdue,
     is_mark_due,
     kept,
@@ -37,9 +38,9 @@ def mark(at: timedelta, number: int = 7, *, timeline: int = 3, silence: str = ""
     return Mark(NOON + at, f"0/{number:X}000060", file(number, timeline=timeline), silence)
 
 
-def log(at: timedelta, number: int = 7, *, transactions: str = "900:900:") -> LogState:
+def log(at: timedelta, number: int = 7, *, transactions: str = "900:900:", closes_after: int = 60) -> LogState:
     """The last file that has arrived is `number`, and PostgreSQL writes the one after it."""
-    return LogState(NOON + at, transactions, file(number), file(number + 1))
+    return LogState(NOON + at, transactions, file(number), file(number + 1), 0, closes_after)
 
 
 def base_backup(at: timedelta, number: int = 7, *, timeline: int = 3) -> BaseBackup:
@@ -64,7 +65,7 @@ def test_a_mark_has_arrived_with_the_file_that_it_is_in() -> None:
     assert last_archived(marks, log(5 * MINUTE, 6)) is None
     assert last_archived(marks, log(5 * MINUTE, 7)) == marks[0]
     assert last_archived(marks, log(5 * MINUTE, 8)) == marks[2]
-    assert last_archived(marks, LogState(NOON, "", archived="", present=file(9))) is None
+    assert last_archived(marks, replace(log(5 * MINUTE), archived="")) is None
 
 
 def test_a_file_of_the_new_primary_does_not_say_that_the_old_one_had_sent_everything() -> None:
@@ -78,6 +79,9 @@ def test_a_file_with_a_mark_in_it_should_be_closed_after_a_minute() -> None:
     assert is_file_overdue(marks, log(136 * SECOND, 7))
     # It has been closed since.
     assert not is_file_overdue(marks, log(136 * SECOND, 8))
+    # Or after an hour, while the second site is away.
+    assert not is_file_overdue(marks, log(MINUTE + HOUR + 15 * SECOND, 7, closes_after=3600))
+    assert is_file_overdue(marks, log(MINUTE + HOUR + 16 * SECOND, 7, closes_after=3600))
     assert not is_file_overdue([], log(136 * SECOND, 7))
 
 
@@ -139,6 +143,33 @@ def test_with_a_new_primary_a_new_range_begins_when_it_has_a_base_backup_of_its_
     assert (new.first, new.last, new.timeline) == (NOON + 2 * HOUR + MINUTE, NOON + 3 * HOUR - SECOND, 26)
     longer, untouched = extended(both, backups, mark(4 * HOUR, 9, timeline=26), log(4 * HOUR, 9)).ranges
     assert (longer.first, longer.last, untouched) == (new.first, NOON + 4 * HOUR - SECOND, old)
+
+
+def test_after_log_was_thrown_away_a_new_range_begins_with_a_base_backup_made_since() -> None:
+    """The timeline stays the same, so only the numbers of the files say it."""
+    old = Range(NOON, NOON + 20 * MINUTE, 3, NOON + 20 * MINUTE, "0/14000060")
+    whole = replace(archive(old), whole_from=file(0x15))
+    before, after = base_backup(5 * MINUTE, 0x14), base_backup(30 * MINUTE, 0x15)
+    latest, state = mark(32 * MINUTE, 0x15), log(33 * MINUTE, 0x15)
+    assert not goes_on(whole, 3)
+    assert extended(whole, [before], latest, state) == whole
+    new, former = extended(whole, [before, after], latest, state).ranges
+    assert (new.first, new.last, former) == (after.first, latest.at - SECOND, old)
+    # Whoever has the first one goes on with it, and the old base backup does not count for the next one either.
+    assert goes_on(replace(whole, ranges=(new, old)), 3)
+    order = next_base_backup(whole, [before], file(0x15), NOON, NOON + 30 * MINUTE)
+    assert order is not None
+    assert order["spec"]["target"] == "primary"
+
+
+def test_a_range_goes_on_if_everything_after_its_last_mark_has_arrived() -> None:
+    span = Range(NOON, NOON + 20 * MINUTE, 3, NOON + 20 * MINUTE, "1/14000060")
+    last = f"{3:08X}{1:08X}{0x14:08X}"
+    assert goes_on(archive(span), 3)
+    assert not goes_on(archive(span), 4)
+    assert not goes_on(archive(), 3)
+    assert goes_on(replace(archive(span), whole_from=last), 3)
+    assert not goes_on(replace(archive(span), whole_from=f"{3:08X}{1:08X}{0x15:08X}"), 3)
 
 
 def test_a_range_begins_with_its_oldest_base_backup_and_goes_with_its_last_one() -> None:
@@ -248,6 +279,11 @@ def test_the_customer_hears_what_is_wrong() -> None:
     assert trouble(fine, [base_backup(0 * HOUR)], NOON + 2 * HOUR) == "nothing has arrived since then"
     failed = BaseBackup("one", NOON + HOUR, error="no space")
     assert trouble(fine, [failed, base_backup(0 * HOUR)], NOON + HOUR) == "the last base backup failed: no space"
+    assert trouble(replace(fine, delivery=Delivery.WAITS), [], NOON + HOUR) == ""
+    for delivery in (Delivery.GIVEN_UP, Delivery.RESUMES):
+        assert trouble(replace(fine, delivery=delivery), [failed], NOON + HOUR) == (
+            "the second site does not take the log, and what is written now cannot be restored"
+        )
 
 
 def test_a_base_backup_belongs_to_the_archive() -> None:

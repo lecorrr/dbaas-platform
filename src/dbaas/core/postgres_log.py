@@ -9,7 +9,7 @@ from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 from typing import Any
 
-from dbaas.core.archive import KEPT, KIND, Archive, Range, lateness
+from dbaas.core.archive import KEPT, KIND, Archive, Delivery, Range, lateness
 from dbaas.core.model import API_VERSION, GROUP, Manifest
 from dbaas.core.postgres import BACKUP_PLUGIN, CLUSTER_API_VERSION
 
@@ -24,10 +24,10 @@ _FIRST_IS_ALONE = timedelta(minutes=10)
 # Whoever restores a database reads its log since the last base backup. A file of the log is closed after a minute at
 # the latest, so this is a quiet day. A busy database gets its next base backup sooner.
 _FILES = 24 * 60
-# PostgreSQL closes a file of its log after a minute, even if there is little in it.
-_CLOSED_WITHIN = timedelta(seconds=75)
+# How late PostgreSQL may be when it closes a file of its log.
+_LATE = timedelta(seconds=15)
 # No base backup takes that long. Whoever was at it is gone.
-_GIVEN_UP = timedelta(hours=1)
+_LONGEST = timedelta(hours=1)
 
 
 @dataclass(frozen=True)
@@ -50,9 +50,18 @@ class LogState:
     at: datetime
     # Its transactions at that moment or a little later.
     transactions: str
-    # The last file that the second site has, and the one that is being written.
+    # The last file that has got to the second site, and the one that is being written.
     archived: str
     present: str
+    # How many files have not got there yet.
+    waiting: int
+    # After how many seconds it closes a file that is not full. With 0 it leaves it open.
+    closes_after: int
+
+    @property
+    def is_thrown_away(self) -> bool:
+        """The operator changes both together, and this is the one that PostgreSQL can be asked about."""
+        return self.closes_after == 0
 
 
 @dataclass(frozen=True)
@@ -100,19 +109,33 @@ def is_file_overdue(marks: Sequence[Mark], log: LogState) -> bool:
 
     Its checkpointer does that. It sets its alarm while the recovery is not over, when no file has to be closed yet.
     """
-    return any(mark.file == log.present and log.at - mark.at > _CLOSED_WITHIN for mark in marks)
+    allowed = timedelta(seconds=log.closes_after) + _LATE
+    return any(mark.file == log.present and log.at - mark.at > allowed for mark in marks)
+
+
+def goes_on(archive: Archive, timeline: int) -> bool:
+    """Whether the log of this timeline makes the newest range longer: from its last mark on, nothing is missing."""
+    if not archive.ranges or archive.ranges[0].timeline != timeline:
+        return False
+    return not archive.whole_from or _file_at(archive.ranges[0].lsn, timeline) >= archive.whole_from
+
+
+def _useful(archive: Archive, base_backups: Sequence[BaseBackup], timeline: int) -> list[BaseBackup]:
+    """Those from which the present log leads on."""
+    complete = [each for each in base_backups if each.first and timeline_of(each.file) == timeline]
+    return [each for each in complete if each.file >= archive.whole_from]
 
 
 def extended(archive: Archive, base_backups: Sequence[BaseBackup], mark: Mark, log: LogState) -> Archive:
     """What can be restored, now that this mark is at the second site."""
     timeline, before_the_mark = timeline_of(mark.file), _second_before(mark.at)
     last = _second_before(log.at) if log.transactions == mark.silence else before_the_mark
-    if archive.ranges and archive.ranges[0].timeline == timeline:
+    if goes_on(archive, timeline):
         longer = replace(archive.ranges[0], last=max(last, archive.ranges[0].last), marked=mark.at, lsn=mark.lsn)
         return replace(archive, ranges=(longer, *archive.ranges[1:]))
     # The last primary may have taken a part of its log with it. So a new range begins, with the first base backup that
     # was made since.
-    beginnings = [each.first for each in base_backups if each.first and timeline_of(each.file) == timeline]
+    beginnings = [each.first for each in _useful(archive, base_backups, timeline) if each.first]
     if not beginnings or min(beginnings) > before_the_mark:
         return archive
     return replace(archive, ranges=(Range(min(beginnings), last, timeline, mark.at, mark.lsn), *archive.ranges))
@@ -133,9 +156,9 @@ def next_base_backup(
 ) -> Manifest | None:
     """The order for it, if it is time for one. The log has got to `file`."""
     latest = _latest(base_backups)
-    if latest and not latest.first and now - latest.ordered < (_GIVEN_UP if latest.error is None else _AFTER_A_FAILURE):
+    if latest and not latest.first and now - latest.ordered < (_LONGEST if latest.error is None else _AFTER_A_FAILURE):
         return None
-    useful = [each for each in base_backups if each.first and timeline_of(each.file) == timeline_of(file)]
+    useful = _useful(archive, base_backups, timeline_of(file))
     if not useful:
         # The primary begins with a checkpoint of now. A replica begins with the last one that it knows, and that may be
         # the former primary's.
@@ -149,14 +172,14 @@ def next_base_backup(
 def comparable(archive: Archive, base_backups: Sequence[BaseBackup]) -> tuple[BaseBackup, BaseBackup] | None:
     """The newest two in the same range. All of the log up to the end of the second one has arrived."""
     for span in archive.ranges:
-        arrived = [each for each in base_backups if span.marked and _is_in(span, each, span.marked)]
+        arrived = [each for each in base_backups if span.marked and is_in(span, each, span.marked)]
         if len(arrived) > 1:
             former, latest = sorted(arrived, key=lambda each: each.ordered)[-2:]
             return former, latest
     return None
 
 
-def _is_in(span: Range, backup: BaseBackup, end: datetime) -> bool:
+def is_in(span: Range, backup: BaseBackup, end: datetime) -> bool:
     """Whether this one, once it is complete, leads to a part of the range before `end`."""
     first = backup.first
     return first is not None and timeline_of(backup.file) == span.timeline and span.first <= first <= end
@@ -169,6 +192,8 @@ def useless(base_backups: Sequence[BaseBackup], now: datetime) -> list[BaseBacku
 
 
 def trouble(archive: Archive, base_backups: Sequence[BaseBackup], now: datetime) -> str:
+    if archive.delivery in {Delivery.GIVEN_UP, Delivery.RESUMES}:
+        return "the second site does not take the log, and what is written now cannot be restored"
     latest = _latest(base_backups)
     if latest and latest.error is not None:
         return f"the last base backup failed: {latest.error}"
@@ -218,6 +243,12 @@ def _latest(base_backups: Sequence[BaseBackup]) -> BaseBackup | None:
 
 def timeline_of(file: str) -> int:
     return int(file[:8] or "0", 16)
+
+
+def _file_at(lsn: str, timeline: int) -> str:
+    """PostgreSQL writes a place in the log as two hexadecimal numbers. A file has 16 MiB."""
+    high, low = (int(part, 16) for part in lsn.split("/"))
+    return f"{timeline:08X}{high:08X}{low >> 24:08X}"
 
 
 def _number(file: str) -> int:

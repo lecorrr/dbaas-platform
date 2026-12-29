@@ -48,7 +48,14 @@ class Primary:
     async def look(self, access: Access) -> LogState:
         self._let_in(access)
         present = self.last_transaction + 1
-        return LogState(self._site.now, f"{present}:{present}:", self.name(self.archived), self.name(self.file))
+        return LogState(
+            at=self._site.now,
+            transactions=f"{present}:{present}:",
+            archived=self.name(self.archived),
+            present=self.name(self.file),
+            waiting=0,
+            closes_after=60,
+        )
 
     async def leave(self, access: Access) -> Mark:
         self._let_in(access)

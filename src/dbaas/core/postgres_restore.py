@@ -8,7 +8,7 @@ from dbaas.core import check, postgres
 from dbaas.core.archive import Archive, NotRestorableError, Range, range_with
 from dbaas.core.model import Database, Manifest
 from dbaas.core.postgres import BACKUP_PLUGIN, STORE_FOR_RESTORES
-from dbaas.core.postgres_log import BaseBackup, timeline_of
+from dbaas.core.postgres_log import BaseBackup, is_in
 
 _ORIGIN = "origin"
 _PARTS = ("bootstrap", "externalClusters")
@@ -45,11 +45,7 @@ def _target(span: Range, base_backups: Sequence[BaseBackup], moment: datetime) -
     is_after_the_mark = span.marked is not None and moment >= span.marked
     # With one that was made after the mark, PostgreSQL would have gone past it already.
     latest = span.marked if span.marked is not None and is_after_the_mark else moment
-    useful = [
-        (each.first, each.id)
-        for each in base_backups
-        if each.first and each.first <= latest and timeline_of(each.file) == span.timeline
-    ]
+    useful = [(each.first, each.id) for each in base_backups if each.first and is_in(span, each, latest)]
     if not useful:
         raise NotRestorableError(f"the base backup for {moment:%Y-%m-%dT%H:%M:%SZ} is gone")
     _, newest = max(useful)
