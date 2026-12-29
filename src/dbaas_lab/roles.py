@@ -83,7 +83,7 @@ def _cloudnative_pg() -> list[_Pod]:
     holder = servers.read("lease", "db9c8771.cnpg.io", "--namespace=cnpg-system")["spec"]["holderIdentity"]
     pods = [
         _Pod(pod["metadata"]["name"], pod["spec"].get("nodeName", ""))
-        for pod in servers.read("pods", "--namespace=cnpg-system")["items"]
+        for pod in servers.read("pods", "--namespace=cnpg-system", "-l=app.kubernetes.io/name=cloudnative-pg")["items"]
         if "deletionTimestamp" not in pod["metadata"]
     ]
     at_work = [pod for pod in pods if holder.startswith(f"{pod.name}_")]

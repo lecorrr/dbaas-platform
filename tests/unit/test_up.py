@@ -4,6 +4,7 @@ import json
 import shutil
 import time
 import urllib.request
+from dataclasses import replace
 from importlib.metadata import version
 from pathlib import Path
 from types import SimpleNamespace
@@ -66,20 +67,20 @@ def test_a_file_that_is_missing_or_damaged_is_downloaded(
         downloads.append(url)
         return io.BytesIO(b"complete")
 
-    monkeypatch.setattr(up, "_CNPG_SHA256", hashlib.sha256(b"complete").hexdigest())
     monkeypatch.setattr(urllib.request, "urlopen", download)
     file = tmp_path / "cnpg.yaml"
     if there:
         file.write_bytes(there)
-    up._download_cloudnative_pg(file)
+    released = replace(up._CLOUDNATIVE_PG, sha256=hashlib.sha256(b"complete").hexdigest())
+    up._download(released, file)
     assert file.read_bytes() == b"complete"
-    assert downloads == ([] if there == b"complete" else [up._CNPG_URL])
+    assert downloads == ([] if there == b"complete" else [released.url])
 
 
 def test_another_file_than_the_one_we_know_is_not_used(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     monkeypatch.setattr(urllib.request, "urlopen", lambda *_, **__: io.BytesIO(b"something else"))
     with pytest.raises(LabError, match="is not the file that this version was tested with"):
-        up._download_cloudnative_pg(tmp_path / "cnpg.yaml")
+        up._download(up._BARMAN_CLOUD, tmp_path / "barman-cloud.yaml")
     assert list(tmp_path.iterdir()) == []
 
 

@@ -12,3 +12,4 @@ dist/
 compose.override.yaml
 # Downloaded by "make up", which checks the hash.
 deploy/cloudnative-pg/cnpg-*.yaml
+deploy/barman-cloud/barman-cloud-*.yaml

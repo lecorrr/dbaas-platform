@@ -1,0 +1,52 @@
+# The plugin with which CloudNativePG writes to the second site, as its authors ship it, plus what is changed here. "make
+# up" downloads the file and checks its sum.
+#
+# CloudNativePG asks this plugin before every look at a database, waits five seconds for an answer, and without one it
+# does nothing, so it promotes nobody either. Shipped is one pod for all servers. When that one died together with a
+# primary, PostgreSQL had no primary for as long as we looked, which was 100 seconds.
+resources: [barman-cloud-0.16.0.yaml]
+patches:
+  - target: {kind: Deployment, name: barman-cloud}
+    patch: |-
+      apiVersion: apps/v1
+      kind: Deployment
+      metadata: {name: barman-cloud}
+      spec:
+        # One on every server, and none that waits elsewhere for its server to come back.
+        replicas: 3
+        strategy: {type: RollingUpdate, rollingUpdate: {maxSurge: 0, maxUnavailable: 1}}
+        template:
+          spec:
+            priorityClassName: system-cluster-critical
+            tolerations:
+              - {key: node.kubernetes.io/unreachable, operator: Exists, effect: NoExecute, tolerationSeconds: 10}
+              - {key: node.kubernetes.io/not-ready, operator: Exists, effect: NoExecute, tolerationSeconds: 10}
+            affinity:
+              podAntiAffinity:
+                requiredDuringSchedulingIgnoredDuringExecution:
+                  - topologyKey: kubernetes.io/hostname
+                    labelSelector: {matchLabels: {app: barman-cloud}}
+            containers:
+              - name: barman-cloud
+                imagePullPolicy: IfNotPresent
+                env:
+                  - {name: KUBERNETES_SERVICE_HOST, valueFrom: {fieldRef: {fieldPath: status.hostIP}}}
+                  - {name: KUBERNETES_SERVICE_PORT, value: "6443"}
+                readinessProbe: {initialDelaySeconds: 1, periodSeconds: 2}
+                resources:
+                  requests: {cpu: 20m, memory: 64Mi}
+                  limits: {memory: 128Mi}
+  # Each CloudNativePG asks the plugin on its own server, which lives exactly as long as itself.
+  - target: {kind: Service, name: barman-cloud}
+    patch: |-
+      apiVersion: v1
+      kind: Service
+      metadata: {name: barman-cloud}
+      spec: {internalTrafficPolicy: Local}
+  # The certificates come from "make up", and nobody here knows these kinds.
+  - target: {group: cert-manager.io}
+    patch: |-
+      $patch: delete
+      apiVersion: cert-manager.io/v1
+      kind: any
+      metadata: {name: any}

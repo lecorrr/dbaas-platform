@@ -1,5 +1,6 @@
 """Builds the lab, or brings an existing one up to date. Can be stopped anywhere and run again."""
 
+import base64
 import hashlib
 import json
 import shutil
@@ -7,19 +8,42 @@ import time
 import urllib.request
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass
+from datetime import UTC, datetime
 from importlib.metadata import version
 from pathlib import Path
 
-from dbaas_lab import customers, images, second_site, servers
+from dbaas_lab import certificates, customers, images, second_site, servers
 from dbaas_lab.shell import ROOT, LabError, run, wait_until
 
 # The first one that can hand over an image for one kind of processor only.
 _NEEDS_DOCKER = 28
 _NEEDS_MEMORY_GIB = 4
+_CNPG_NAMESPACE = "cnpg-system"
 # The images once for this computer and once for each server, the databases, and some room to grow.
 _NEEDS_DISK_GB = 12
-_CNPG_URL = "https://github.com/cloudnative-pg/cloudnative-pg/releases/download/v1.30.3/cnpg-1.30.3.yaml"
-_CNPG_SHA256 = "31b9ff24a7e69de6d2742ffc7f3bfb0363da0a98f5f1495bc625a2ee48177251"
+
+
+@dataclass(frozen=True)
+class _Released:
+    """What others have published, as this version was tested with it."""
+
+    url: str
+    sha256: str
+    # Beside the changes to it, below the folder "deploy".
+    file: str
+
+
+_CLOUDNATIVE_PG = _Released(
+    "https://github.com/cloudnative-pg/cloudnative-pg/releases/download/v1.30.3/cnpg-1.30.3.yaml",
+    "31b9ff24a7e69de6d2742ffc7f3bfb0363da0a98f5f1495bc625a2ee48177251",
+    "cloudnative-pg/cnpg-1.30.3.yaml",
+)
+_BARMAN_CLOUD = _Released(
+    "https://github.com/cloudnative-pg/plugin-barman-cloud/releases/download/v0.16.0/manifest.yaml",
+    "aee614683892dd4b44ff9f7afaca55254f1c28de17abbaa0552bf2e1228f7155",
+    "barman-cloud/barman-cloud-0.16.0.yaml",
+)
 
 
 def up() -> None:
@@ -101,22 +125,60 @@ def _invite_customers() -> None:
 
 
 def _install_cloudnative_pg() -> None:
-    _download_cloudnative_pg(ROOT / "deploy" / "cloudnative-pg" / _CNPG_URL.rpartition("/")[2])
-    servers.kubectl("apply", "--server-side", "--force-conflicts", "--kustomize=/deploy/cloudnative-pg", timeout_s=120)
-    _wait_for("cnpg-system", "cnpg-controller-manager")
+    _install(_CLOUDNATIVE_PG)
+    shown = [
+        _introduce("barman-cloud", "barman-cloud-server-tls"),
+        _introduce("barman-cloud-client", "barman-cloud-client-tls"),
+    ]
+    _install(_BARMAN_CLOUD)
+    # CloudNativePG reads the certificates only when it starts. With others in its description it starts anew.
+    fingerprint = hashlib.sha256("".join(shown).encode()).hexdigest()
+    annotations = {"dbaas.internal/certificates": fingerprint}
+    patch = json.dumps({"spec": {"template": {"metadata": {"annotations": annotations}}}})
+    for deployment in ("cnpg-controller-manager", "barman-cloud"):
+        where = f"--namespace={_CNPG_NAMESPACE}"
+        servers.kubectl("patch", "deployment", deployment, where, "--type=merge", f"--patch={patch}")
+        _wait_for(_CNPG_NAMESPACE, deployment)
 
 
-def _download_cloudnative_pg(file: Path) -> None:
+def _install(released: _Released) -> None:
+    file = ROOT / "deploy" / released.file
+    _download(released, file)
+    servers.kubectl("apply", "--server-side", "--force-conflicts", f"--kustomize=/deploy/{file.parent.name}")
+
+
+def _download(released: _Released, file: Path) -> None:
     def is_right(content: bytes) -> bool:
-        return hashlib.sha256(content).hexdigest() == _CNPG_SHA256
+        return hashlib.sha256(content).hexdigest() == released.sha256
 
     if file.exists() and is_right(file.read_bytes()):
         return
-    with urllib.request.urlopen(_CNPG_URL, timeout=60) as response:
+    with urllib.request.urlopen(released.url, timeout=60) as response:  # noqa: S310 (written at the top of this file)
         content = response.read()
     if not is_right(content):
-        raise LabError(f"{_CNPG_URL} is not the file that this version was tested with")
+        raise LabError(f"{released.url} is not the file that this version was tested with")
     file.write_bytes(content)
+
+
+def _introduce(program: str, secret: str) -> str:
+    """The certificate of a program of the platform. It is a new one if there is none that is good for a while."""
+    where = f"--namespace={_CNPG_NAMESPACE}"
+    there = servers.kubectl("get", "secret", secret, where, "--ignore-not-found", "--output=jsonpath={.data.tls\\.crt}")
+    if there and not certificates.is_due(base64.b64decode(there).decode(), datetime.now(UTC)):
+        return there
+    identity = certificates.issue(program)
+    # With the one who signed it, because a program written in Go shows its certificate to nobody who does not name
+    # that one.
+    chain = identity.certificate + identity.authority
+    manifest = {
+        "apiVersion": "v1",
+        "kind": "Secret",
+        "type": "kubernetes.io/tls",
+        "metadata": {"namespace": _CNPG_NAMESPACE, "name": secret},
+        "stringData": {"tls.crt": chain, "tls.key": identity.key},
+    }
+    servers.kubectl("apply", "--server-side", "--filename=-", stdin=json.dumps(manifest))
+    return base64.b64encode(chain.encode()).decode()
 
 
 def _install_platform(operator_image: str) -> None:
