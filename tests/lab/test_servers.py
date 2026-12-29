@@ -27,6 +27,15 @@ def test_a_replica_that_does_not_follow_the_primary_is_not_counted() -> None:
     roles.wait_until(lambda: orders() == ("Ready", "3 of 3 servers ready"), f"{name} follows again", 90)
 
 
+def test_kubernetes_has_read_our_settings_on_every_server() -> None:
+    """It would not mention a file that it has not found. lab/server.sh writes it."""
+    for server in servers.NAMES:
+        answer = servers.kubectl("get", "--raw", f"/api/v1/nodes/{server}/proxy/configz")
+        settings = json.loads(answer)["kubeletconfig"]
+        assert settings["nodeLeaseDurationSeconds"] == 12
+        assert settings["crashLoopBackOff"] == {"maxContainerRestartPeriod": "10s"}
+
+
 def test_every_volume_of_a_server_has_a_name() -> None:
     """The image asks for some by itself. "make purge" would leave those behind that compose.yaml does not name."""
     containers = map(servers.container, servers.NAMES)

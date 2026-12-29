@@ -11,12 +11,18 @@ reserved_mib=$((total_mib - limit / 1048576 + kubernetes_mib))
 
 # A server reports every quarter of its lease that it is alive. With the default lease of 40 seconds nobody could tell a
 # dead server from a slow one in less than that; lab/k3s.yaml says how long the others wait.
+#
+# Before Kubernetes starts a process again that has ended several times, it waits longer each time, up to five minutes.
+# CloudNativePG restarts an old primary at every planned move, and that counts, too. These servers run nothing but
+# databases, and those should come back. The setting has to be switched on, and no longer from Kubernetes 1.35 on.
 drop_ins=/var/lib/rancher/k3s/agent/etc/kubelet.conf.d
 mkdir -p "$drop_ins"
 cat >"$drop_ins/50-lab.conf" <<EOT
 apiVersion: kubelet.config.k8s.io/v1beta1
 kind: KubeletConfiguration
 nodeLeaseDurationSeconds: 12
+featureGates: {KubeletCrashLoopBackOffMax: true}
+crashLoopBackOff: {maxContainerRestartPeriod: 10s}
 systemReserved:
   memory: ${reserved_mib}Mi
 EOT
