@@ -3,12 +3,12 @@
 It outlives its database. The day on which a database is deleted by mistake is the day on which its archive is needed.
 """
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence, Set
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from dbaas.core.model import API_VERSION, Database, Engine, Manifest
+from dbaas.core.model import API_VERSION, PLANS, Database, Engine, Manifest, Plan
 
 KIND = "Archive"
 # How long a base backup is offered for a restore, so that any moment of the last seven days can come back. The second
@@ -38,10 +38,65 @@ class Archive:
     customer: str
     name: str
     uid: str
+    # What the database was.
     database: str
     engine: Engine
+    version: str
+    plan: Plan
     # The newest one comes first.
     ranges: tuple[Range, ...] = ()
+
+
+class NotRestorableError(Exception):
+    """The second site does not have what somebody wants back. The message says what it has."""
+
+
+class NotYetError(NotRestorableError):
+    """It may still arrive."""
+
+
+def check(archive: Archive, order: Database) -> None:
+    """Raises NotRestorableError if the order asks for another kind of database."""
+    if (archive.engine, archive.version) != (order.engine, order.version):
+        raise NotRestorableError(f"{archive.name} is a {archive.engine} {archive.version}")
+    if archive.plan.disk_gib > order.plan.disk_gib:
+        raise NotRestorableError(f"{archive.name} needs the plan {archive.plan.name}")
+
+
+def range_with(archive: Archive, moment: datetime | None) -> Range:
+    """The range that this second lies in. Without a moment it is the newest one."""
+    if not archive.ranges:
+        raise NotYetError(f"nothing of {archive.name} can be restored yet")
+    if moment is None:
+        return archive.ranges[0]
+    for each in archive.ranges:
+        if each.first <= moment <= each.last:
+            return each
+    before = max((each.last for each in archive.ranges if each.last < moment), default=None)
+    after = min((each.first for each in archive.ranges if moment < each.first), default=None)
+    if after is None:
+        raise NotYetError(f"the second site has {archive.name} until {_text(before)}")
+    if before is None:
+        raise NotRestorableError(f"{archive.name} goes back to {_text(after)} and no further")
+    raise NotRestorableError(f"of {archive.name} nothing can be restored between {_text(before)} and {_text(after)}")
+
+
+def choose(archives: Sequence[Archive], moment: datetime | None, growing: Set[str]) -> Archive:
+    """The one of these that has this second, or may still get it. Those that grow belong to databases that work."""
+    if not archives:
+        raise NotRestorableError("there is nothing of that name")
+    if moment is None and len(archives) > 1:
+        raise NotRestorableError(f"say which one: {', '.join(sorted(each.name for each in archives))}")
+    refusals = []
+    for each in archives:
+        try:
+            range_with(each, moment)
+        except NotRestorableError as error:
+            if not (isinstance(error, NotYetError) and each.name in growing):
+                refusals.append(str(error))
+                continue
+        return each
+    raise NotRestorableError("; ".join(refusals))
 
 
 def new_archive(database: Database) -> Manifest:
@@ -64,6 +119,8 @@ def parse_archive(manifest: Mapping[str, Any]) -> Archive:
         uid=metadata["uid"],
         database=manifest["spec"]["database"],
         engine=Engine(manifest["spec"]["engine"]),
+        version=manifest["spec"]["version"],
+        plan=PLANS[manifest["spec"]["plan"]],
         ranges=tuple(
             Range(
                 first=datetime.fromisoformat(each["from"]),

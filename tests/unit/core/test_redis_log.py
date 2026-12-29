@@ -4,14 +4,14 @@ from datetime import datetime, timedelta
 
 from hypothesis import given
 from hypothesis import strategies as st
-from unit.core.examples import NOON
+from unit.core.examples import NOON, archive
 
-from dbaas.core.archive import KEPT, Archive, Range
+from dbaas.core.archive import KEPT, Range
 from dbaas.core.model import Engine
 from dbaas.core.redis_log import Report, extended, kept, parse_report, trouble
 
 SECOND, MINUTE, HOUR = timedelta(seconds=1), timedelta(minutes=1), timedelta(hours=1)
-EMPTY = Archive(customer="shop", name="carts-0a1b2c3d", uid="uid-9", database="carts", engine=Engine.REDIS)
+EMPTY = archive(name="carts-0a1b2c3d", database="carts", engine=Engine.REDIS, version="8")
 
 
 def session(first: timedelta, last: timedelta) -> Range:

@@ -1,15 +1,28 @@
-from dataclasses import replace
 from datetime import UTC, datetime, timedelta
+from typing import Any
 
+import pytest
 from hypothesis import given
 from hypothesis import strategies as st
-from unit.core.examples import NOON, database, identity
+from unit.core.examples import NOON, archive, database, identity
 
-from dbaas.core.archive import Archive, Range, lateness, new_archive, parse_archive, status_of
-from dbaas.core.model import Engine, Manifest
+from dbaas.core.archive import (
+    Archive,
+    NotRestorableError,
+    NotYetError,
+    Range,
+    check,
+    choose,
+    lateness,
+    new_archive,
+    parse_archive,
+    range_with,
+    status_of,
+)
+from dbaas.core.model import PLANS, Engine, Manifest
 
 ORDERS = database(name="orders", engine=Engine.POSTGRESQL, version="18", uid="0a1b2c3d-4e5f")
-EMPTY = Archive(customer="shop", name="orders-0a1b2c3d", uid="uid-9", database="orders", engine=Engine.POSTGRESQL)
+EMPTY = archive()
 
 moments = st.integers(0, 4_000_000_000).map(lambda seconds: datetime.fromtimestamp(seconds, UTC))
 ranges = st.builds(
@@ -23,8 +36,8 @@ ranges = st.builds(
 )
 
 
-def in_kubernetes(archive: Archive) -> Manifest:
-    manifest = new_archive(ORDERS) | {"status": status_of(archive, "")}
+def in_kubernetes(written: Archive) -> Manifest:
+    manifest = new_archive(ORDERS) | {"status": status_of(written, "")}
     manifest["metadata"]["uid"] = "uid-9"
     return manifest
 
@@ -41,13 +54,13 @@ def test_it_says_what_the_database_was() -> None:
 
 @given(st.lists(ranges, max_size=3))
 def test_what_is_written_can_be_read_again(some: list[Range]) -> None:
-    archive = replace(EMPTY, ranges=tuple(some))
-    assert parse_archive(in_kubernetes(archive)) == archive
+    written = archive(ranges=tuple(some))
+    assert parse_archive(in_kubernetes(written)) == written
 
 
 def test_customers_read_times_the_way_kubernetes_writes_them() -> None:
     one = Range(NOON, NOON + timedelta(hours=1), timeline=3, marked=NOON + timedelta(minutes=59), lsn="0/3000060")
-    assert status_of(replace(EMPTY, ranges=(one,)), "too late") == {
+    assert status_of(archive(ranges=(one,)), "too late") == {
         "ranges": [
             {
                 "from": "2026-12-01T12:00:00Z",
@@ -64,6 +77,82 @@ def test_customers_read_times_the_way_kubernetes_writes_them() -> None:
 
 def test_an_archive_that_is_left_behind_says_so() -> None:
     assert lateness(EMPTY, NOON) == "nothing can be restored yet"
-    archive = replace(EMPTY, ranges=(Range(NOON - timedelta(hours=1), NOON),))
-    assert lateness(archive, NOON + timedelta(minutes=5)) == ""
-    assert lateness(archive, NOON + timedelta(minutes=5, seconds=1)) == "nothing has arrived since then"
+    late = archive(ranges=(Range(NOON - timedelta(hours=1), NOON),))
+    assert lateness(late, NOON + timedelta(minutes=5)) == ""
+    assert lateness(late, NOON + timedelta(minutes=5, seconds=1)) == "nothing has arrived since then"
+
+
+def test_a_moment_lies_in_one_of_the_ranges() -> None:
+    old = Range(NOON, NOON + timedelta(minutes=10))
+    new = Range(NOON + timedelta(minutes=12), NOON + timedelta(minutes=20))
+    both = archive(ranges=(new, old))
+    for minute, expected in {0: old, 10: old, 12: new, 20: new}.items():
+        assert range_with(both, NOON + timedelta(minutes=minute)) == expected
+    assert range_with(both, None) == new
+    refusals = {
+        -1: "orders-0a1b2c3d goes back to 2026-12-01T12:00:00Z and no further",
+        11: "of orders-0a1b2c3d nothing can be restored between 2026-12-01T12:10:00Z and 2026-12-01T12:12:00Z",
+        21: "the second site has orders-0a1b2c3d until 2026-12-01T12:20:00Z",
+    }
+    for minute, message in refusals.items():
+        with pytest.raises(NotRestorableError) as caught:
+            range_with(both, NOON + timedelta(minutes=minute))
+        assert str(caught.value) == message
+        # Only the last one may still change.
+        assert isinstance(caught.value, NotYetError) == (minute == 21)
+
+
+@pytest.mark.parametrize("moment", [None, NOON])
+def test_a_new_archive_may_still_get_something(moment: datetime | None) -> None:
+    with pytest.raises(NotYetError, match="nothing of orders-0a1b2c3d can be restored yet"):
+        range_with(EMPTY, moment)
+
+
+@pytest.mark.parametrize(
+    ("order", "message"),
+    [
+        ({"engine": Engine.REDIS, "version": "8"}, "orders-0a1b2c3d is a postgresql 18"),
+        ({"version": "17"}, "orders-0a1b2c3d is a postgresql 18"),
+        ({"plan": PLANS["small"]}, "orders-0a1b2c3d needs the plan medium"),
+    ],
+)
+def test_a_database_is_restored_into_one_of_its_kind(order: dict[str, Any], message: str) -> None:
+    alike: dict[str, Any] = {"engine": Engine.POSTGRESQL, "version": "18", "plan": PLANS["medium"]}
+    check(archive(plan=PLANS["medium"]), database(**alike))
+    check(archive(plan=PLANS["small"]), database(**alike))
+    with pytest.raises(NotRestorableError) as caught:
+        check(archive(plan=PLANS["medium"]), database(**alike | order))
+    assert str(caught.value) == message
+
+
+def test_a_moment_belongs_to_one_of_several_databases_of_the_same_name() -> None:
+    old = archive(name="orders-old", ranges=(Range(NOON, NOON + timedelta(minutes=10)),))
+    new = archive(name="orders-new", ranges=(Range(NOON + timedelta(minutes=20), NOON + timedelta(minutes=30)),))
+
+    def chosen(minute: int, *, growing: str = "orders-new") -> str:
+        return choose([old, new], NOON + timedelta(minutes=minute), {growing}).name
+
+    assert (chosen(5), chosen(25)) == ("orders-old", "orders-new")
+    # It is on its way, if there is still a database that it can come from.
+    assert chosen(31) == "orders-new"
+    with pytest.raises(NotRestorableError) as caught:
+        chosen(31, growing="another")
+    assert str(caught.value) == (
+        "the second site has orders-old until 2026-12-01T12:10:00Z; "
+        "the second site has orders-new until 2026-12-01T12:30:00Z"
+    )
+    with pytest.raises(NotRestorableError, match="orders-new goes back to 2026-12-01T12:20:00Z and no further"):
+        chosen(15)
+
+
+def test_without_a_moment_somebody_has_to_say_which_one() -> None:
+    old = archive(name="orders-old", ranges=(Range(NOON, NOON + timedelta(minutes=10)),))
+    assert choose([old], None, set()) == old
+    with pytest.raises(NotRestorableError, match="say which one: orders-0a1b2c3d, orders-old"):
+        choose([old, archive()], None, {"orders-0a1b2c3d"})
+    # Somebody has just ordered it, and wants a second one like it.
+    assert choose([archive()], None, {"orders-0a1b2c3d"}) == archive()
+    with pytest.raises(NotRestorableError, match="nothing of orders-0a1b2c3d can be restored yet"):
+        choose([archive()], None, set())
+    with pytest.raises(NotRestorableError, match="there is nothing of that name"):
+        choose([], None, set())

@@ -3,10 +3,11 @@ from datetime import timedelta
 from typing import Any
 
 import pytest
+from unit.core import examples
 from unit.core.examples import NOON, identity
 
 from dbaas.core.archive import Archive, Range
-from dbaas.core.model import Engine, Manifest
+from dbaas.core.model import Manifest
 from dbaas.core.postgres_log import (
     BaseBackup,
     LogState,
@@ -25,7 +26,7 @@ from dbaas.core.postgres_log import (
 )
 
 SECOND, MINUTE, HOUR = timedelta(seconds=1), timedelta(minutes=1), timedelta(hours=1)
-EMPTY = Archive(customer="shop", name="orders-0a1b2c3d", uid="uid-9", database="orders", engine=Engine.POSTGRESQL)
+EMPTY = examples.archive()
 
 
 def file(number: int, *, timeline: int = 3) -> str:
@@ -48,7 +49,7 @@ def base_backup(at: timedelta, number: int = 7, *, timeline: int = 3) -> BaseBac
 
 
 def archive(*ranges: Range) -> Archive:
-    return replace(EMPTY, ranges=ranges)
+    return examples.archive(ranges=ranges)
 
 
 def test_nobody_writes_when_ours_was_the_last_transaction_and_none_was_going_on() -> None:

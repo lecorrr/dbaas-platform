@@ -1,6 +1,7 @@
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
+from dbaas.core.archive import Archive
 from dbaas.core.model import PLANS, Database, Engine, Manifest, Pod, Role, Unscheduled
 
 NOON = datetime(2026, 12, 1, 12, tzinfo=UTC)
@@ -33,6 +34,19 @@ def database(**changes: Any) -> Database:
         "highly_available": True,
     }
     return Database(**fields | changes)
+
+
+def archive(**changes: Any) -> Archive:
+    fields: dict[str, Any] = {
+        "customer": "shop",
+        "name": "orders-0a1b2c3d",
+        "uid": "uid-9",
+        "database": "orders",
+        "engine": Engine.POSTGRESQL,
+        "version": "18",
+        "plan": PLANS["small"],
+    }
+    return Archive(**fields | changes)
 
 
 def pod(name: str, role: Role | None = Role.REPLICA, *, ready: bool = True, homeless_for_s: int | None = None) -> Pod:
