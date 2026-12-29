@@ -394,12 +394,12 @@ version = "0.1.0"
 source = { editable = "." }
 dependencies = [
     { name = "httpx" },
+    { name = "psycopg", extra = ["binary"] },
     { name = "pyyaml" },
 ]
 
 [package.dev-dependencies]
 customer = [
-    { name = "psycopg", extra = ["binary"] },
     { name = "redis" },
 ]
 dev = [
@@ -415,21 +415,18 @@ dev = [
 lab = [
     { name = "boto3" },
     { name = "cryptography" },
-    { name = "psycopg", extra = ["binary"] },
     { name = "redis" },
 ]
 
 [package.metadata]
 requires-dist = [
     { name = "httpx", specifier = ">=0.28" },
+    { name = "psycopg", extras = ["binary"], specifier = ">=3.2" },
     { name = "pyyaml", specifier = ">=6.0" },
 ]
 
 [package.metadata.requires-dev]
-customer = [
-    { name = "psycopg", extras = ["binary"], specifier = ">=3.2" },
-    { name = "redis", specifier = ">=6.0" },
-]
+customer = [{ name = "redis", specifier = ">=6.0" }]
 dev = [
     { name = "hypothesis", specifier = ">=6.130" },
     { name = "mutmut", specifier = ">=3.3" },
@@ -443,7 +440,6 @@ dev = [
 lab = [
     { name = "boto3", specifier = ">=1.40" },
     { name = "cryptography", specifier = ">=46" },
-    { name = "psycopg", extras = ["binary"], specifier = ">=3.2" },
     { name = "redis", specifier = ">=6.0" },
 ]
 

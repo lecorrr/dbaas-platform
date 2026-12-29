@@ -6,9 +6,10 @@ readme = "README.md"
 license = "MIT"
 license-files = ["LICENSE"]
 requires-python = ">=3.13"
-# What the operator and the command line need. The lab's own needs are in the group "lab".
+# What the platform's programs and the command line need. The lab's own needs are in the group "lab".
 dependencies = [
     "httpx>=0.28",
+    "psycopg[binary]>=3.2",
     "pyyaml>=6.0",
 ]
 
@@ -19,7 +20,7 @@ dbaas-lab = "dbaas_lab.cli:main"
 
 [dependency-groups]
 # A customer's program in the drills.
-customer = ["psycopg[binary]>=3.2", "redis>=6.0"]
+customer = ["redis>=6.0"]
 lab = [{ include-group = "customer" }, "boto3>=1.40", "cryptography>=46"]
 dev = [
     "hypothesis>=6.130",
