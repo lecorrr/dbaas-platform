@@ -1,12 +1,21 @@
 """The scripts that start Redis and Sentinel, run by a real shell. The programs that they call are stand-ins."""
 
+import gzip
 import os
 import subprocess
+from collections.abc import Callable
 from dataclasses import dataclass, field
+from datetime import datetime, timedelta
+from functools import partial
 from importlib.resources import files
 from pathlib import Path
 
 import pytest
+from unit.archiver.fakes import ARCHIVE, NOON, FakeStore, snapshot
+
+from dbaas_archiver.aof import find
+from dbaas_archiver.layout import Folder
+from dbaas_archiver.restore import fetch
 
 ADDRESSES = ("10.0.0.1", "10.0.0.2", "10.0.0.3")
 FIRST, SECOND, THIRD = ADDRESSES
@@ -31,6 +40,10 @@ slept=$(($(cat "$ANSWERS/slept") + 1))
 echo "$slept" >"$ANSWERS/slept"
 [ "$slept" -lt "$LOOKS" ] || kill -TERM $PPID
 """
+CHECK_AOF = """#!/bin/sh
+read -r answer
+echo "$* ($answer)" >>"$ANSWERS/checks"
+"""
 SHOW_CONFIG = """#!/bin/sh
 echo "== started with"
 cat "$1"
@@ -50,6 +63,8 @@ class Server:
     looks: list[tuple[str, str]] = field(default_factory=list)
     initialised: bool = True
     has_data: bool = True
+    # Puts something on the disk before the start.
+    prepare: Callable[[Path], None] = lambda _: None
     # What Sentinel wrote down before it was stopped.
     remembered: str = ""
 
@@ -65,6 +80,7 @@ class Server:
             (self.root / "platform" / "initialised").touch()
         if self.has_data:
             (self.root / "data" / "appendonlydir").mkdir()
+        self.prepare(self.root / "data")
         if self.remembered:
             (self.root / "data" / "sentinel.conf").write_text(self.remembered)
         for address, primary in self.sentinels.items():
@@ -77,7 +93,13 @@ class Server:
             (self.root / "answers" / f"127.0.0.1-6379-client.{number}").write_text(clients)
         (self.root / "answers" / "127.0.0.1-6379-shutdown").write_text("(Redis stops)\r\n")
         (self.root / "answers" / "slept").write_text("0")
-        programs = {"redis-cli": REDIS_CLI, "sleep": SLEEP, "redis-server": SHOW_CONFIG, "redis-sentinel": SHOW_CONFIG}
+        programs = {
+            "redis-check-aof": CHECK_AOF,
+            "redis-cli": REDIS_CLI,
+            "redis-sentinel": SHOW_CONFIG,
+            "redis-server": SHOW_CONFIG,
+            "sleep": SLEEP,
+        }
         for name, text in programs.items():
             program = self.root / "bin" / name
             program.write_text(text)
@@ -92,9 +114,12 @@ class Server:
         command = ["/bin/sh", str(self.root / "platform" / script)]
         result = subprocess.run(command, env=environment, capture_output=True, text=True, timeout=20, check=False)
         self.code = result.returncode
-        settings = self.root / "answers" / "settings"
-        self.settings = settings.read_text().splitlines() if settings.exists() else []
+        self.settings, self.checks = self._written("settings"), self._written("checks")
         return result.stdout
+
+    def _written(self, name: str) -> list[str]:
+        file = self.root / "answers" / name
+        return file.read_text().replace(str(self.root), "").splitlines() if file.exists() else []
 
     def _moved(self, script: str) -> str:
         for folder in ("/platform/", "/secrets/", "/data/", "/run/redis/"):
@@ -141,6 +166,36 @@ def test_two_sentinels_are_enough(server: Server) -> None:
 def test_an_empty_disk_never_becomes_the_primary_of_a_database_that_was_in_use(server: Server) -> None:
     server.sentinels, server.has_data = all_name(FIRST), False
     assert server.run("redis.sh") == "waiting: not the primary, because this disk is empty and the database is not\n"
+
+
+def restore_until(moment: datetime | None) -> Callable[[Path], None]:
+    """What the program that runs before Redis puts on the disk."""
+    store, folder = FakeStore(), Folder(ARCHIVE, "a-session")
+    log = f"#TS:{NOON.timestamp():.0f}\n4\n".encode()
+    store.contents[folder.base(NOON)] = snapshot(NOON, 3)
+    store.contents[folder.piece(0, len(log), NOON + timedelta(seconds=9))] = gzip.compress(log)
+    return partial(fetch, store, ARCHIVE, moment)
+
+
+@pytest.mark.parametrize(
+    ("moment", "checks"),
+    [
+        (None, ["--fix MANIFEST (y)"]),
+        # The end of a log may be a part of a write. With that, the other check would refuse the log.
+        (NOON + timedelta(seconds=5), ["--fix MANIFEST (y)", "--truncate-to-timestamp 1796126405 MANIFEST ()"]),
+    ],
+)
+def test_a_restored_log_ends_at_the_wanted_second(server: Server, moment: datetime | None, checks: list[str]) -> None:
+    server.sentinels, server.initialised, server.has_data = all_name(FIRST), False, False
+    server.prepare = restore_until(moment)
+    config = server.run("redis.sh")
+    assert [each.replace("/data/restored/appendonly.aof.manifest", "MANIFEST") for each in server.checks] == checks
+    assert "== started with" in config
+    assert "replicaof" not in config
+    (place,) = (server.root / "data").iterdir()
+    assert place.name == "appendonlydir"
+    assert find(place).log == {1: "appendonly.aof.1.incr.aof"}
+    assert len(list(place.iterdir())) == 3
 
 
 @pytest.mark.parametrize("other", [PRIMARY, IN_SYNC, LOST_ITS_PRIMARY])

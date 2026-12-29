@@ -83,6 +83,13 @@ def test_a_replica_that_follows_nobody_does_not_count() -> None:
     assert both["phase"] == Phase.UNAVAILABLE
 
 
+def test_a_server_that_cannot_begin_says_why() -> None:
+    failed = replace(PRIMARY, ready=False, failure="nobody there")
+    assert judge(database(), [failed], {}, NOON)["message"] == "0 of 3 servers ready; carts-0: nobody there"
+    # That was before it has worked.
+    assert judge(database(), [replace(failed, ready=True)], {}, NOON)["message"] == "1 of 3 servers ready"
+
+
 def test_a_single_server_is_enough_for_a_database_that_has_only_one() -> None:
     assert judge(database(highly_available=False), [PRIMARY], {}, NOON)["phase"] == Phase.READY
 

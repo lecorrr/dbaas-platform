@@ -137,6 +137,26 @@ def test_a_pod_without_a_place_says_why_and_since_when() -> None:
     assert parse_pod(pod_manifest(status={"conditions": [placed]})).unscheduled is None
 
 
+FAILED = {"terminated": {"exitCode": 1, "message": "the second site has nothing of carts-0a1b2c3d"}}
+
+
+@pytest.mark.parametrize(
+    ("state", "last_state", "failure"),
+    [
+        (FAILED, {}, "the second site has nothing of carts-0a1b2c3d"),
+        ({"waiting": {"reason": "CrashLoopBackOff"}}, FAILED, "the second site has nothing of carts-0a1b2c3d"),
+        ({"running": {}}, FAILED, "the second site has nothing of carts-0a1b2c3d"),
+        ({"terminated": {"exitCode": 0}}, FAILED, ""),
+        ({"running": {}}, {}, ""),
+        ({"terminated": {"exitCode": 137}}, {}, ""),
+    ],
+    ids=["just now", "Kubernetes waits", "it tries again", "it has worked", "the first time", "without a word"],
+)
+def test_a_pod_says_why_it_cannot_begin(state: Manifest, last_state: Manifest, failure: str) -> None:
+    status = {"initContainerStatuses": [{"name": "restore", "state": state, "lastState": last_state}]}
+    assert parse_pod(pod_manifest(status=status)).failure == failure
+
+
 def test_every_part_of_a_database_goes_away_with_it() -> None:
     assert part_of(database(), "v1", "Service", "carts-rw") == {
         "apiVersion": "v1",

@@ -9,6 +9,7 @@ from dbaas.core.model import (
     SECOND_SITE_URL,
     Database,
     Manifest,
+    Origin,
     Pod,
     Role,
     part_of,
@@ -21,6 +22,8 @@ PLATFORM_USER = "platform"
 CUSTOMER_USER = "customer"
 # What the official image runs as.
 _UID, _GID = 999, 1000
+# The environment variable with which the programs in a pod know which server this is.
+_SERVER = {"name": "SERVER", "valueFrom": {"fieldRef": {"fieldPath": "metadata.name"}}}
 _NO_RIGHTS = {"allowPrivilegeEscalation": False, "readOnlyRootFilesystem": True, "capabilities": {"drop": ["ALL"]}}
 
 
@@ -175,6 +178,7 @@ def _stateful_set(database: Database, addresses: Sequence[str], archiver_image: 
                 ]
             }
         },
+        "initContainers": [_restorer(database, database.origin, archiver_image)] if database.origin else [],
         "containers": containers,
         "volumes": [
             {"name": "run", "emptyDir": {"medium": "Memory", "sizeLimit": "1Mi"}},
@@ -208,18 +212,12 @@ def _stateful_set(database: Database, addresses: Sequence[str], archiver_image: 
 
 
 def _container(database: Database, name: str, addresses: Sequence[str]) -> Manifest:
-    plan = database.plan
-    sentinel = {"cpu": "50m", "memory": "32Mi"}
-    redis = {"cpu": f"{plan.cpu_millis}m", "memory": f"{plan.memory_mib}Mi"}
-    resources = redis if name == "redis" else sentinel
+    resources = _of_redis(database) if name == "redis" else {"cpu": "50m", "memory": "32Mi"}
     container: Manifest = {
         "name": name,
         "image": database.image,
         "command": ["/bin/sh", f"/platform/{name}.sh"],
-        "env": [
-            {"name": "SERVER", "valueFrom": {"fieldRef": {"fieldPath": "metadata.name"}}},
-            {"name": "SERVERS", "value": " ".join(addresses)},
-        ],
+        "env": [_SERVER, {"name": "SERVERS", "value": " ".join(addresses)}],
         "ports": [{"containerPort": REDIS_PORT if name == "redis" else SENTINEL_PORT}],
         "resources": {"requests": resources, "limits": resources},
         "securityContext": _NO_RIGHTS,
@@ -255,10 +253,7 @@ def _archiver(database: Database, image: str) -> Manifest:
     return {
         "name": "archiver",
         "image": image,
-        "env": [
-            {"name": "SERVER", "valueFrom": {"fieldRef": {"fieldPath": "metadata.name"}}},
-            *({"name": name, "value": value} for name, value in settings.items()),
-        ],
+        "env": [_SERVER, *({"name": name, "value": value} for name, value in settings.items())],
         "ports": [{"containerPort": ARCHIVER_PORT}],
         "resources": {"requests": resources, "limits": resources},
         "securityContext": _NO_RIGHTS,
@@ -274,6 +269,32 @@ def _archiver(database: Database, image: str) -> Manifest:
             {"name": "second-site", "mountPath": "/second-site"},
         ],
     }
+
+
+def _restorer(database: Database, origin: Origin, image: str) -> Manifest:
+    """`src/dbaas_archiver/restore.py` fetches what the first server begins with, and does nothing after that."""
+    settings = {"BUCKET": database.customer, "SECOND_SITE_URL": SECOND_SITE_URL, "RESTORE_FROM": origin.archive}
+    if origin.moment:
+        settings["RESTORE_UNTIL"] = origin.moment.isoformat()
+    # Redis is not there yet, so the pod does not need more for it.
+    resources = _of_redis(database)
+    return {
+        "name": "restore",
+        "image": image,
+        "command": ["python", "-m", "dbaas_archiver.restore"],
+        "env": [_SERVER, *({"name": name, "value": value} for name, value in settings.items())],
+        "resources": {"requests": resources, "limits": resources},
+        "securityContext": _NO_RIGHTS,
+        "volumeMounts": [
+            {"name": "data", "mountPath": "/data"},
+            {"name": "platform", "mountPath": "/platform"},
+            {"name": "second-site", "mountPath": "/second-site"},
+        ],
+    }
+
+
+def _of_redis(database: Database) -> dict[str, str]:
+    return {"cpu": f"{database.plan.cpu_millis}m", "memory": f"{database.plan.memory_mib}Mi"}
 
 
 def _platform_files(database: Database) -> list[Manifest]:

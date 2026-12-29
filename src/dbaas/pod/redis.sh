@@ -72,6 +72,18 @@ start() {
   exec redis-server /run/redis/redis.conf
 }
 
+# What src/dbaas_archiver/restore.py has fetched. Its log may end within a write, and it goes on after the wanted second.
+# Redis has a tool that cuts off both. This can stop anywhere and be done again.
+put_restored_in_place() {
+  manifest=/data/restored/appendonly.aof.manifest
+  echo y | redis-check-aof --fix "$manifest"
+  if [ -e /data/restored/until ]; then
+    redis-check-aof --truncate-to-timestamp "$(cat /data/restored/until)" "$manifest" </dev/null
+    rm /data/restored/until
+  fi
+  mv /data/restored /data/appendonlydir
+}
+
 while true; do
   primary=$(primary_by_majority)
   if [ -z "$primary" ]; then
@@ -83,6 +95,9 @@ while true; do
   elif another_is_up_to_date; then
     waiting "not the primary, because another server may have writes that this disk misses"
   else
+    if [ -e /data/restored ]; then
+      put_restored_in_place
+    fi
     start "$me"
   fi
 done

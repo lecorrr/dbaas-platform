@@ -1,9 +1,9 @@
 from typing import Any
 
-from unit.core.examples import database, identity
+from unit.core.examples import NOON, database, identity
 
 from dbaas.core import redis
-from dbaas.core.model import PLANS, Manifest, Pod, Role
+from dbaas.core.model import PLANS, Manifest, Origin, Pod, Role
 
 ADDRESSES = ["10.43.0.1", "10.43.0.2", "10.43.0.3"]
 SINGLE = database(highly_available=False)
@@ -178,6 +178,36 @@ def test_beside_every_redis_is_one_who_sends_its_log_to_the_second_site() -> Non
         if each["name"] == "HAS_REPLICAS"
     )
     assert without_replicas == "no"
+
+
+def test_a_restored_redis_has_a_program_that_runs_before_it() -> None:
+    def before(origin: Origin | None) -> list[Manifest]:
+        pod = workload(origin=origin)["StatefulSet"]["spec"]["template"]["spec"]
+        found: list[Manifest] = pod["initContainers"]
+        return found
+
+    assert before(None) == []
+    (first,) = before(Origin("old-0a1b2c3d", NOON))
+    assert (first["name"], first["image"]) == ("restore", "archiver:1")
+    assert first["command"] == ["python", "-m", "dbaas_archiver.restore"]
+    server, *settings = first["env"]
+    assert server == {"name": "SERVER", "valueFrom": {"fieldRef": {"fieldPath": "metadata.name"}}}
+    assert {each["name"]: each["value"] for each in settings} == {
+        "BUCKET": "shop",
+        "SECOND_SITE_URL": "https://10.43.0.20:8443",
+        "RESTORE_FROM": "old-0a1b2c3d",
+        "RESTORE_UNTIL": "2026-12-01T12:00:00+00:00",
+    }
+    assert [(each["name"], each["mountPath"]) for each in first["volumeMounts"]] == [
+        ("data", "/data"),
+        ("platform", "/platform"),
+        ("second-site", "/second-site"),
+    ]
+    # It is gone when Redis starts, so it may use as much, and the pod does not need more for it.
+    assert first["resources"] == containers()["redis"]["resources"]
+    assert first["securityContext"] == containers()["redis"]["securityContext"]
+    (first,) = before(Origin("old-0a1b2c3d"))
+    assert "RESTORE_UNTIL" not in {each["name"] for each in first["env"]}
 
 
 def test_only_redis_decides_whether_a_server_is_ready() -> None:

@@ -75,6 +75,7 @@ def _message(database: Database, pods: Sequence[Pod], now: datetime, *, ready: i
     if ready and not has_primary:
         parts.append("no primary")
     parts += [f"{pod.name} does not follow the primary" for pod in pods if pod.lost]
+    parts += [f"{pod.name}: {pod.failure}" for pod in pods if pod.failure and not pod.ready]
     # For a moment every new pod has no place.
     homeless = {pod.unscheduled for pod in pods if pod.unscheduled and now - pod.unscheduled.since > _PATIENCE}
     parts += sorted(f"no place for a server: {each.reason}" for each in homeless)

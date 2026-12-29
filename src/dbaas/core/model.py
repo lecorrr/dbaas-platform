@@ -175,6 +175,8 @@ class Pod:
     address: str = ""
     # It says that it is ready, and the primary does not know it.
     lost: bool = False
+    # Why it does not begin, in the words of a program that runs before its servers.
+    failure: str = ""
 
 
 def parse_pod(manifest: Mapping[str, Any]) -> Pod:
@@ -197,7 +199,16 @@ def parse_pod(manifest: Mapping[str, Any]) -> Pod:
         unscheduled=unscheduled,
         resource_version=metadata["resourceVersion"],
         address=manifest.get("status", {}).get("podIP", ""),
+        failure=_failure(manifest.get("status", {})),
     )
+
+
+def _failure(status: Mapping[str, Any]) -> str:
+    for each in status.get("initContainerStatuses", []):
+        ended = each["state"].get("terminated") or each["lastState"].get("terminated") or {}
+        if ended.get("exitCode"):
+            return str(ended.get("message", ""))
+    return ""
 
 
 def part_of(database: Database, api_version: str, kind: str, name: str) -> Manifest:
