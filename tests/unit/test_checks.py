@@ -139,7 +139,7 @@ def carts(site: Site) -> Site:
 def test_a_backup_of_a_postgresql_is_restored_by_itself_and_from_the_one_before_it(orders: Site) -> None:
     orders.round()
     # Both stop where the newest one was complete.
-    end = {"targetTLI": "1", "targetLSN": "0/A000100"}
+    end = {"targetTLI": "latest", "targetLSN": "0/A000100"}
     assert orders.targets == [{"backupID": "id-of-second"} | end, {"backupID": "id-of-first"} | end]
     assert orders.check_of(ORDERS) == {
         "at": "2026-12-01T12:01:20Z",

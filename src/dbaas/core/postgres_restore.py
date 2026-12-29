@@ -12,6 +12,10 @@ from dbaas.core.postgres_log import BaseBackup, timeline_of
 
 _ORIGIN = "origin"
 _PARTS = ("bootstrap", "externalClusters")
+# By its number, PostgreSQL would insist on the history of a timeline. That is one file, written when a new primary
+# begins, and the second site drops it after nine days, however long that primary lives. Without it "latest" ends in the
+# timeline of the base backup. A later one leads through there, and has everything that was confirmed.
+_TIMELINE = {"targetTLI": "latest"}
 
 
 def beginning(archive: Archive, base_backups: Sequence[BaseBackup], moment: datetime | None) -> Manifest:
@@ -49,7 +53,7 @@ def _target(span: Range, base_backups: Sequence[BaseBackup], moment: datetime) -
     if not useful:
         raise NotRestorableError(f"the base backup for {moment:%Y-%m-%dT%H:%M:%SZ} is gone")
     _, newest = max(useful)
-    target = {"backupID": newest, "targetTLI": str(span.timeline)}
+    target = {"backupID": newest, **_TIMELINE}
     if is_after_the_mark:
         # Nobody has written since, and so there is nothing with a later time.
         return target | {"targetLSN": span.lsn}
@@ -73,7 +77,7 @@ def scratch_database(archive: Archive) -> Database:
 def scratch(archive: Archive, begins_with: BaseBackup, until: BaseBackup) -> Manifest:
     """It has all that there was when the second base backup was complete."""
     metadata = check.scratch_metadata(archive)
-    target = {"backupID": begins_with.id, "targetTLI": str(timeline_of(until.file)), "targetLSN": until.end}
+    target = {"backupID": begins_with.id, **_TIMELINE, "targetLSN": until.end}
     spec = postgres.cluster(scratch_database(archive), _recovery(archive, target))["spec"]
     # What it writes itself goes nowhere.
     del spec["plugins"]

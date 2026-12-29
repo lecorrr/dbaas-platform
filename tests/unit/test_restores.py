@@ -26,7 +26,7 @@ def test_a_postgresql_begins_with_what_the_order_names(platform: Platform) -> No
     recovery = platform.kubernetes.get("clusters", "orders")["spec"]["bootstrap"]["recovery"]
     assert recovery["recoveryTarget"] == {
         "backupID": "id-of-one",
-        "targetTLI": "1",
+        "targetTLI": "latest",
         "targetTime": "2026-12-01 12:03:00.999999+00",
     }
 

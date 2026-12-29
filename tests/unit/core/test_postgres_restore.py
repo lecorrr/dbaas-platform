@@ -74,7 +74,6 @@ class Primary:
         target = beginning(from_kubernetes(self.archive), self.base_backups, moment)["bootstrap"]["recovery"][
             "recoveryTarget"
         ]
-        assert target["targetTLI"] == "3"
         if "targetLSN" in target:
             end = int(target["targetLSN"].removeprefix("0/"), 16)
         else:
@@ -117,7 +116,7 @@ def test_cloudnative_pg_is_told_where_everything_lies() -> None:
         "source": "origin",
         "database": "app",
         "owner": "app",
-        "recoveryTarget": {"backupID": "0", "targetTLI": "3", "targetTime": "2026-12-01 12:00:07.999999+00"},
+        "recoveryTarget": {"backupID": "0", "targetTLI": "latest", "targetTime": "2026-12-01 12:00:07.999999+00"},
     }
     (origin,) = found["externalClusters"]
     assert origin["name"] == "origin"
@@ -150,10 +149,9 @@ def test_a_restore_reads_as_little_of_the_log_as_possible() -> None:
         150: "150",
         190: "150",
     }
-    assert {second: target["targetTLI"] for second, target in targets.items()} == {
-        **dict.fromkeys((39, 40, 60), "2"),
-        **dict.fromkeys((100, 149, 150, 190), "3"),
-    }
+    # By its number PostgreSQL would want the history of a timeline, too. That is written once and expires after nine
+    # days, and many a primary lives longer.
+    assert {target["targetTLI"] for target in targets.values()} == {"latest"}
 
 
 def test_without_a_moment_it_is_everything_that_is_there() -> None:
@@ -190,7 +188,7 @@ def test_a_check_restores_both_ways_until_the_newest_base_backup_was_complete() 
         spec = scratch(archive(), begins_with, newest)["spec"]
         assert spec["bootstrap"]["recovery"]["recoveryTarget"] == {
             "backupID": begins_with.id,
-            "targetTLI": "3",
+            "targetTLI": "latest",
             "targetLSN": "0/9000100",
         }
         (origin,) = spec["externalClusters"]
