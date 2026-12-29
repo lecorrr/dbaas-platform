@@ -399,6 +399,10 @@ dependencies = [
 ]
 
 [package.dev-dependencies]
+archiver = [
+    { name = "boto3" },
+    { name = "redis" },
+]
 customer = [
     { name = "redis" },
 ]
@@ -426,6 +430,10 @@ requires-dist = [
 ]
 
 [package.metadata.requires-dev]
+archiver = [
+    { name = "boto3", specifier = ">=1.40" },
+    { name = "redis", specifier = ">=6.0" },
+]
 customer = [{ name = "redis", specifier = ">=6.0" }]
 dev = [
     { name = "hypothesis", specifier = ">=6.130" },

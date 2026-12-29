@@ -5,12 +5,14 @@ import secrets
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 import pytest
 from botocore.exceptions import ClientError
 
 from dbaas.core.model import SECOND_SITE
+from dbaas_archiver.store import Store
 from dbaas_lab import second_site, servers
 from dbaas_lab.customers import CLINIC, SHOP
 
@@ -128,6 +130,23 @@ def test_what_a_thief_writes_over_a_backup_only_hides_it(thief: Caller, administ
     thief.write(b"nothing")
     assert answer(lambda: thief.delete(version)) == "AccessDenied"
     assert administrator.read(version) == b"everything"
+
+
+def test_what_a_redis_sends_again_changes_nothing(
+    thief: Caller, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Whoever gets no answer sends the same once more. The unit tests take it for granted that this does no harm."""
+    monkeypatch.setenv("no_proxy", "*")
+    for name, value in servers.read("secret", SECOND_SITE, f"--namespace={SHOP}")["data"].items():
+        (tmp_path / name).write_bytes(base64.b64decode(value))
+    store = Store(f"https://{second_site.ADDRESS}:{second_site.PORT}", SHOP, tmp_path)
+    name = f"lab-test/{secrets.token_hex(8)}"
+    store.put(name, b"first", {})
+    store.put(name, b"second", {})
+    found = thief.s3.get_object(
+        Bucket=SHOP, Key=name, SSECustomerAlgorithm="AES256", SSECustomerKey=thief.encryption_key
+    )
+    assert found["Body"].read() == b"first"
 
 
 def test_the_lock_binds_the_administrator_of_the_second_site_too(administrator: Caller, version: str) -> None:
