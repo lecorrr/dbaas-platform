@@ -10,7 +10,7 @@ from concurrent.futures import ThreadPoolExecutor
 from importlib.metadata import version
 from pathlib import Path
 
-from dbaas_lab import customers, images, servers
+from dbaas_lab import customers, images, roles, servers
 from dbaas_lab.shell import ROOT, LabError, run
 
 # The first one that can hand over an image for one kind of processor only.
@@ -35,6 +35,7 @@ def up() -> None:
     servers.kubectl("apply", "--server-side", "--filename=/deploy/platform/databases.yaml")
     _step("loading", lambda: images.load([*others, *own.values()]))
     _step("names", _run_dns_everywhere)
+    _step("boundaries", _wait_for_boundaries)
     _step("postgresql", _install_cloudnative_pg)
     _step("platform", lambda: _install_platform(own["operator"]))
     for customer in (customers.SHOP, customers.CLINIC):
@@ -73,6 +74,21 @@ def _run_dns_everywhere() -> None:
     """K3s starts one DNS server. If its computer dies, no customer finds any database for five minutes."""
     servers.kubectl("scale", "deployment/coredns", "--namespace=kube-system", f"--replicas={len(servers.NAMES)}")
     _wait_for("kube-system", "coredns")
+
+
+def _wait_for_boundaries() -> None:
+    """Containers of one server talk through a bridge, and Kubernetes' rules see that only if the kernel shows it.
+
+    The first rule for a pod makes the kernel load the module for that. If it cannot, no customer is kept apart from
+    another one on the same server, and nothing says so.
+    """
+
+    def shown() -> bool:
+        switch = "/proc/sys/net/bridge/bridge-nf-call-iptables"
+        return all(servers.on(server, "cat", switch).strip() == "1" for server in servers.NAMES)
+
+    remedy = "sudo modprobe br_netfilter"
+    roles.wait_until(shown, f"the kernel shows Kubernetes what passes between two containers; try {remedy}", 60)
 
 
 def _install_cloudnative_pg() -> None:

@@ -2,6 +2,7 @@ import hashlib
 import io
 import json
 import shutil
+import time
 import urllib.request
 from importlib.metadata import version
 from pathlib import Path
@@ -80,6 +81,26 @@ def test_another_file_than_the_one_we_know_is_not_used(monkeypatch: pytest.Monke
     with pytest.raises(LabError, match="is not the file that this version was tested with"):
         up._download_cloudnative_pg(tmp_path / "cnpg.yaml")
     assert list(tmp_path.iterdir()) == []
+
+
+def test_customers_are_kept_apart_only_if_the_kernel_shows_what_passes_between_containers(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The first rule about it makes the kernel load what is missing. That takes a moment, and may fail."""
+    clock, loaded = iter(range(1000)), ["server1", "server3"]
+
+    def on(server: str, *_: str) -> str:
+        if server not in loaded:
+            raise LabError("cat: can't open '/proc/sys/net/bridge/bridge-nf-call-iptables': No such file or directory")
+        return "1\n"
+
+    monkeypatch.setattr(servers, "on", on)
+    monkeypatch.setattr(time, "monotonic", lambda: next(clock))
+    monkeypatch.setattr(time, "sleep", lambda _: None)
+    with pytest.raises(LabError, match=r"sudo modprobe br_netfilter .*No such file"):
+        up._wait_for_boundaries()
+    monkeypatch.setattr(time, "sleep", lambda _: loaded.append("server2"))
+    up._wait_for_boundaries()
 
 
 def test_the_operator_that_is_deployed_is_the_one_of_this_version() -> None:
