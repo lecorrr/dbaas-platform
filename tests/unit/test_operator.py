@@ -6,7 +6,7 @@ import pytest
 from unit.fake_kubernetes import KilledError
 from unit.operator_on_fakes import Platform
 
-from dbaas.core.model import DATABASE_LABEL, POSTGRES_ROLE_LABEL, ROLE_LABEL, Manifest
+from dbaas.core.model import DATABASE_LABEL, POSTGRES_ROLE_LABEL, ROLE_LABEL, Manifest, archive_name
 from dbaas.rounds import Work
 
 
@@ -89,6 +89,21 @@ def orders(platform: Platform) -> Platform:
     platform.round()
     assert platform.status("orders")["phase"] == "Ready"
     return platform
+
+
+def test_a_postgresql_that_was_there_once_does_not_come_back_empty(orders: Platform) -> None:
+    del orders.kubernetes.objects["clusters", "shop", "orders"]
+    for name in orders.kubernetes.names("pods"):
+        del orders.kubernetes.objects["pods", "shop", name]
+    orders.now += timedelta(minutes=1)
+    orders.round()
+    orders.round()
+    assert orders.kubernetes.names("clusters") == set()
+    archive = archive_name("orders", orders.kubernetes.get("databases", "orders")["metadata"]["uid"])
+    assert orders.status("orders")["phase"] == "Unavailable"
+    assert orders.status("orders")["message"] == (
+        f"0 of 3 servers ready; its servers and disks are gone, and {archive} has what was on them"
+    )
 
 
 def test_an_old_primary_that_has_come_back_is_not_a_replica_yet(orders: Platform) -> None:

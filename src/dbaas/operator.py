@@ -158,6 +158,8 @@ class Operator:
         if cluster:
             # The archive may be gone by now.
             return postgres_restore.beginning_of(cluster)
+        if database.engine is Engine.POSTGRESQL and not is_new:
+            raise NotRestorableError(f"its servers and disks are gone, and {database.archive} has what was on them")
         if database.origin and is_new:
             return await self._beginning_at(database, database.origin)
         return postgres.EMPTY
