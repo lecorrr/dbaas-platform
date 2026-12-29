@@ -1,11 +1,13 @@
 import base64
 import hashlib
+import io
 import shutil
 from collections.abc import Iterator
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 from threading import Thread
 from typing import Any
+from urllib.parse import parse_qsl
 
 import certifi
 import pytest
@@ -23,6 +25,8 @@ class S3(HTTPServer):
         self.contents: dict[str, bytes] = {}
         self.headers: list[dict[str, str]] = []
         self.refuses = False
+        # How often it is too busy to answer.
+        self.fails = 0
 
 
 class _Request(BaseHTTPRequestHandler):
@@ -42,6 +46,31 @@ class _Request(BaseHTTPRequestHandler):
             self.server.contents[self.path] = content
             self._answer(200)
 
+    def do_GET(self) -> None:
+        path, _, query = self.path.partition("?")
+        self.server.headers.append({name.lower(): value for name, value in self.headers.items()})
+        if self.server.fails > 0:
+            self.server.fails -= 1
+            self._answer(503, "SlowDown")
+        elif query:
+            self._send(200, self._page(dict(parse_qsl(query))))
+        elif path in self.server.contents:
+            self._send(200, self.server.contents[path])
+        else:
+            self._answer(404, "NoSuchKey")
+
+    def _page(self, wanted: dict[str, str]) -> bytes:
+        """Two names at a time."""
+        names = sorted(name.removeprefix("/shop/") for name in self.server.contents)
+        names = [name for name in names if name.startswith(wanted["prefix"])]
+        begin = int(wanted.get("continuation-token", 0))
+        more = begin + 2 < len(names)
+        found = "".join(f"<Contents><Key>{name}</Key></Contents>" for name in names[begin : begin + 2])
+        next_page = f"<NextContinuationToken>{begin + 2}</NextContinuationToken>" if more else ""
+        return (
+            f"<ListBucketResult><IsTruncated>{str(more).lower()}</IsTruncated>{next_page}{found}</ListBucketResult>"
+        ).encode()
+
     def _content(self) -> bytes:
         if "aws-chunked" not in self.headers.get("Content-Encoding", ""):
             return self.rfile.read(int(self.headers["Content-Length"]))
@@ -54,7 +83,9 @@ class _Request(BaseHTTPRequestHandler):
         return content
 
     def _answer(self, status: int, code: str = "") -> None:
-        body = f"<Error><Code>{code}</Code><Message>{code}</Message></Error>".encode() if code else b""
+        self._send(status, f"<Error><Code>{code}</Code><Message>{code}</Message></Error>".encode() if code else b"")
+
+    def _send(self, status: int, body: bytes) -> None:
         self.send_response(status)
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
@@ -103,6 +134,29 @@ def test_a_file_is_sent_from_where_it_is_open(store: Store, s3: S3, tmp_path: Pa
     with (tmp_path / "base.rdb").open("rb") as file:
         store.put("carts/base", file, {})
     assert s3.contents == {"/shop/carts/base": b"REDIS" * 100_000}
+
+
+def test_what_is_there_can_be_listed_and_read(store: Store, s3: S3) -> None:
+    for number in range(5):
+        store.put(f"carts-1/log-{number}", b"SET a 1" * number, {})
+    store.put("carts-10/log-0", b"of another database", {})
+    assert store.names("carts-1") == [f"carts-1/log-{number}" for number in range(5)]
+    into = io.BytesIO()
+    store.fetch("carts-1/log-3", into)
+    assert into.getvalue() == b"SET a 1" * 3
+    assert base64.b64decode(s3.headers[-1]["x-amz-server-side-encryption-customer-key"]) == KEY
+    with pytest.raises(StoreError, match=r"^carts-1/log-9: .*NoSuchKey"):
+        store.fetch("carts-1/log-9", into)
+
+
+def test_whoever_restores_is_patient_and_whoever_sends_is_not(s3: S3, keys: Path, store: Store) -> None:
+    s3.contents["/shop/carts/log-1"] = b"SET a 1"
+    s3.fails = 1
+    with pytest.raises(StoreError, match="SlowDown"):
+        store.fetch("carts/log-1", io.BytesIO())
+    s3.fails = 1
+    Store(f"http://127.0.0.1:{s3.server_port}", "shop", keys, tries=2).fetch("carts/log-1", io.BytesIO())
+    assert s3.fails == 0
 
 
 def test_a_name_is_written_once_and_sending_it_again_is_no_error(store: Store, s3: S3) -> None:

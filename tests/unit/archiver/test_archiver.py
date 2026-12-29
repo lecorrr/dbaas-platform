@@ -76,8 +76,8 @@ def test_nothing_is_delivered_before_the_base_is_there(pod: Pod) -> None:
         pod.redis.now += 5 * SECOND
         pod.archiver.round()
     assert pod.archiver.delivered == []
-    assert len(pod.store.names("log")) == 1
-    assert pod.store.names("base") == []
+    assert len(pod.store.files("log")) == 1
+    assert pod.store.files("base") == []
     pod.uploads.work()
     pod.round()
     assert len(pod.archiver.delivered) == 1
@@ -97,7 +97,7 @@ def test_a_database_that_nobody_writes_to_is_delivered_until_half_a_minute_ago(p
         pod.round()
         assert_everything_delivered_can_be_restored(pod)
     assert pod.redis.now - pod.archiver.delivered[-1].last < 40 * SECOND
-    assert len(pod.store.names("log")) == 5
+    assert len(pod.store.files("log")) == 5
 
 
 def test_the_last_write_before_a_silence_can_be_restored_with_the_next_piece(pod: Pod) -> None:
@@ -124,7 +124,7 @@ def test_a_new_base_begins_a_new_session_which_covers_the_time_since_the_old_one
         pod.round()
     first, second = pod.archiver.delivered
     assert first.last >= second.first == NOON + 10 * SECOND
-    assert len(pod.store.names("base")) == 2
+    assert len(pod.store.files("base")) == 2
     assert_everything_delivered_can_be_restored(pod)
 
 
@@ -165,7 +165,7 @@ def test_bases_that_come_faster_than_they_can_be_sent_are_left_out(pod: Pod) -> 
         pod.archiver.round()
     pod.round()
     pod.round()
-    assert len(pod.store.names("base")) == 2
+    assert len(pod.store.files("base")) == 2
     assert_everything_delivered_can_be_restored(pod)
 
 
@@ -256,7 +256,7 @@ def test_when_the_second_site_is_back_it_goes_on_where_it_has_stopped(pod: Pod) 
     pod.store.is_away = False
     pod.round()
     pod.round()
-    assert len(pod.store.names("base")) == 1
+    assert len(pod.store.files("base")) == 1
     assert pod.archiver.delivered[-1].last == pod.redis.now - 3 * SECOND
     assert_everything_delivered_can_be_restored(pod)
 
@@ -346,7 +346,7 @@ def test_there_are_not_more_pieces_than_one_every_five_seconds(pod: Pod) -> None
     for _ in range(60):
         pod.redis.write()
         pod.round(seconds=1)
-    assert len(pod.store.names("log")) == 12
+    assert len(pod.store.files("log")) == 12
     assert_everything_delivered_can_be_restored(pod)
 
 

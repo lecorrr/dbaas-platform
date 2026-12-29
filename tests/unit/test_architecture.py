@@ -30,6 +30,7 @@ def test_what_runs_beside_every_redis_changes_only_with_itself() -> None:
     """When it does, each of them starts anew."""
     assert {name for name in imported("dbaas_archiver") if name.startswith("dbaas")} == {
         "dbaas_archiver",
+        "dbaas_archiver.aof",
         "dbaas_archiver.archiver",
         "dbaas_archiver.layout",
         "dbaas_archiver.server",

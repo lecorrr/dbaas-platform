@@ -138,7 +138,15 @@ class FakeStore:
         if self.is_silent:
             raise StoreError(f"{name}: no answer")
 
-    def names(self, kind: str) -> list[str]:
+    def names(self, folder: str) -> list[str]:
+        return sorted(name for name in self.contents if name.startswith(f"{folder}/"))
+
+    def fetch(self, name: str, into: BinaryIO) -> None:
+        if self.is_away:
+            raise StoreError(f"{name}: nobody there")
+        into.write(self.contents[name])
+
+    def files(self, kind: str) -> list[str]:
         return [name.rpartition("/")[-1] for name in self.contents if name.rpartition("/")[-1].startswith(kind)]
 
     def restored(self, moment: datetime | None) -> int | None:
