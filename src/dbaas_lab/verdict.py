@@ -30,7 +30,7 @@ class Verdict:
 
     @property
     def is_as_promised(self) -> bool:
-        return self.confirmed_lost == 0
+        return self.confirmed > 0 and self.confirmed_lost == 0
 
     def in_words(self) -> list[str]:
         lines = [
@@ -57,7 +57,7 @@ class Restored:
 
     @property
     def is_as_promised(self) -> bool:
-        return self.missing_s <= self.may_miss_s
+        return self.confirmed > 0 and self.missing_s <= self.may_miss_s
 
     def in_words(self) -> list[str]:
         missing = f"{self.confirmed_lost:,} of {self.confirmed:,} confirmed writes are missing"
