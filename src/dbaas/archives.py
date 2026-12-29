@@ -143,10 +143,11 @@ class Archives:
             log.info("%s/%s: %s", archive.customer, archive.name, error)
             return archive
         since = database.cluster.get("status", {}).get("currentPrimaryTimestamp")
-        if since and postgres_log.is_base_backup_due(
-            base_backups, marks[-1].file, datetime.fromisoformat(since), self._now()
-        ):
-            await self._api.create(postgres_log.new_base_backup(archive, self._now()))
+        order = since and postgres_log.next_base_backup(
+            archive, base_backups, marks[-1].file, datetime.fromisoformat(since), self._now()
+        )
+        if order:
+            await self._api.create(order)
             log.info("%s/%s: a base backup is ordered", archive.customer, archive.name)
         mark = postgres_log.last_archived(marks, state)
         return postgres_log.extended(archive, base_backups, mark, state) if mark else archive

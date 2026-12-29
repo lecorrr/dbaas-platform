@@ -14,12 +14,11 @@ from dbaas.core.postgres_log import (
     Mark,
     comparable,
     extended,
-    is_base_backup_due,
     is_file_overdue,
     is_mark_due,
     kept,
     last_archived,
-    new_base_backup,
+    next_base_backup,
     parse_base_backup,
     silence,
     trouble,
@@ -154,39 +153,49 @@ def test_a_range_begins_with_its_oldest_base_backup_and_goes_with_its_last_one()
     assert kept(archive(new), [base_backup(9 * HOUR - MINUTE)]).ranges == (replace(new, first=new.last),)
 
 
+def ordered(base_backups: list[BaseBackup], file: str, after: timedelta) -> str:
+    """Which server shall make the next base backup, or nothing if it is not time for one."""
+    order = next_base_backup(EMPTY, base_backups, file, NOON, NOON + after)
+    return order["spec"]["target"] if order else ""
+
+
+# A replica would begin with a checkpoint of the former primary.
+PRIMARY, REPLICA = "primary", "prefer-standby"
+
+
 @pytest.mark.parametrize(
     ("backups", "due"),
     [
         # Nothing is there: a minute after there was a primary.
-        ([], {59 * SECOND: False, 60 * SECOND: True}),
+        ([], {59 * SECOND: "", 60 * SECOND: PRIMARY}),
         # One is on its way, or somebody died who was at it.
-        ([BaseBackup("one", NOON)], {61 * SECOND: False, HOUR - SECOND: False, HOUR: True}),
-        ([BaseBackup("one", NOON, error="no")], {61 * SECOND: False, 299 * SECOND: False, 300 * SECOND: True}),
+        ([BaseBackup("one", NOON)], {61 * SECOND: "", HOUR - SECOND: "", HOUR: PRIMARY}),
+        ([BaseBackup("one", NOON, error="no")], {61 * SECOND: "", 299 * SECOND: "", 300 * SECOND: PRIMARY}),
         # The first one gets one that it can be compared with.
-        ([base_backup(0 * HOUR)], {10 * MINUTE - SECOND: False, 10 * MINUTE: True}),
-        ([base_backup(-HOUR), base_backup(0 * HOUR)], {24 * HOUR - SECOND: False, 24 * HOUR: True}),
+        ([base_backup(0 * HOUR)], {10 * MINUTE - SECOND: "", 10 * MINUTE: REPLICA}),
+        ([base_backup(-HOUR), base_backup(0 * HOUR)], {24 * HOUR - SECOND: "", 24 * HOUR: REPLICA}),
         # Those before the last failover are of no use.
-        ([base_backup(0 * HOUR, 5, timeline=2)], {59 * SECOND: False, 60 * SECOND: True}),
+        ([base_backup(0 * HOUR, 5, timeline=2)], {59 * SECOND: "", 60 * SECOND: PRIMARY}),
         (
             [base_backup(-HOUR, timeline=2), base_backup(0 * HOUR)],
-            {10 * MINUTE - SECOND: False, 10 * MINUTE: True},
+            {10 * MINUTE - SECOND: "", 10 * MINUTE: REPLICA},
         ),
         # A failure does not make the good ones older.
         (
             [base_backup(-HOUR), base_backup(0 * HOUR), BaseBackup("one", NOON + HOUR, error="no")],
-            {2 * HOUR: False, 24 * HOUR: True},
+            {2 * HOUR: "", 24 * HOUR: REPLICA},
         ),
     ],
 )
-def test_a_base_backup_is_due(backups: list[BaseBackup], due: dict[timedelta, bool]) -> None:
-    assert {after: is_base_backup_due(backups, file(7), NOON, NOON + after) for after in due} == due
+def test_a_base_backup_is_due(backups: list[BaseBackup], due: dict[timedelta, str]) -> None:
+    assert {after: ordered(backups, file(7), after) for after in due} == due
 
 
 @pytest.mark.parametrize("number", [5, 0xA1B2C3D4E5])
 def test_a_busy_database_gets_its_next_base_backup_sooner(number: int) -> None:
     backups = [base_backup(0 * HOUR, number), base_backup(-HOUR, number)]
-    assert not is_base_backup_due(backups, file(number + 1439), NOON, NOON + HOUR)
-    assert is_base_backup_due(backups, file(number + 1440), NOON, NOON + HOUR)
+    assert not ordered(backups, file(number + 1439), HOUR)
+    assert ordered(backups, file(number + 1440), HOUR) == REPLICA
 
 
 def test_the_newest_two_base_backups_of_one_log_can_be_compared() -> None:
@@ -242,7 +251,8 @@ def test_the_customer_hears_what_is_wrong() -> None:
 
 
 def test_a_base_backup_belongs_to_the_archive() -> None:
-    order = new_base_backup(EMPTY, NOON)
+    order = next_base_backup(EMPTY, [], file(7), NOON - HOUR, NOON)
+    assert order
     assert identity(order) == "postgresql.cnpg.io/v1 Backup shop/orders-0a1b2c3d-261201120000"
     assert order["metadata"]["labels"] == {"dbaas.internal/archive": "orders-0a1b2c3d"}
     (owner,) = order["metadata"]["ownerReferences"]
@@ -254,12 +264,14 @@ def test_a_base_backup_belongs_to_the_archive() -> None:
     }
     assert order["spec"] == {
         "cluster": {"name": "orders"},
+        "target": "primary",
         "method": "plugin",
         "pluginConfiguration": {"name": "barman-cloud.cloudnative-pg.io"},
     }
     # The longest name that a database can have. A label takes 63 characters.
-    longest = replace(EMPTY, name=f"{40 * 'x'}-0a1b2c3d")
-    assert len(new_base_backup(longest, NOON)["metadata"]["name"]) <= 63
+    longest = next_base_backup(replace(EMPTY, name=f"{40 * 'x'}-0a1b2c3d"), [], file(7), NOON - HOUR, NOON)
+    assert longest
+    assert len(longest["metadata"]["name"]) <= 63
 
 
 def in_kubernetes(**status: Any) -> Manifest:

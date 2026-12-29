@@ -85,7 +85,7 @@ def test_a_postgresql_with_a_damaged_block_on_its_disk(shop: Path) -> None:
     servers.kubectl("exec", pod, f"--namespace={SHOP}", "--container=postgres", "--", *damage)
     # It still has the block in its memory, and so nobody notices.
     assert roles.psql(pod, "SELECT count(*) FROM lab_test") == "1000"
-    found = next_check(lambda: servers.apply(new_base_backup(archive_of(NAME), datetime.now(UTC))))
+    found = next_check(lambda: servers.apply(new_base_backup(archive_of(NAME), datetime.now(UTC), "primary")))
     assert found.result is Result.FAILED
     assert found.message.startswith("public.lab_test: invalid page in block 0 of relation")
 

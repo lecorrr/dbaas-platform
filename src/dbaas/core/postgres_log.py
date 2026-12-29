@@ -128,17 +128,22 @@ def kept(archive: Archive, base_backups: Sequence[BaseBackup]) -> Archive:
     return replace(archive, ranges=tuple(ranges))
 
 
-def is_base_backup_due(base_backups: Sequence[BaseBackup], file: str, primary_since: datetime, now: datetime) -> bool:
-    """Whether it is time for the next base backup. The log has got to `file`."""
+def next_base_backup(
+    archive: Archive, base_backups: Sequence[BaseBackup], file: str, primary_since: datetime, now: datetime
+) -> Manifest | None:
+    """The order for it, if it is time for one. The log has got to `file`."""
     latest = _latest(base_backups)
     if latest and not latest.first and now - latest.ordered < (_GIVEN_UP if latest.error is None else _AFTER_A_FAILURE):
-        return False
+        return None
     useful = [each for each in base_backups if each.first and timeline_of(each.file) == timeline_of(file)]
     if not useful:
-        return now - primary_since >= _AFTER_A_FAILOVER
+        # The primary begins with a checkpoint of now. A replica begins with the last one that it knows, and that may be
+        # the former primary's.
+        return new_base_backup(archive, now, "primary") if now - primary_since >= _AFTER_A_FAILOVER else None
     last = max(useful, key=lambda each: each.ordered)
     is_time = now - last.ordered >= (_FIRST_IS_ALONE if len(useful) == 1 else _EVERY)
-    return is_time or _number(file) - _number(last.file) >= _FILES
+    is_much = _number(file) - _number(last.file) >= _FILES
+    return new_base_backup(archive, now, "prefer-standby") if is_time or is_much else None
 
 
 def comparable(archive: Archive, base_backups: Sequence[BaseBackup]) -> tuple[BaseBackup, BaseBackup] | None:
@@ -170,7 +175,7 @@ def trouble(archive: Archive, base_backups: Sequence[BaseBackup], now: datetime)
     return lateness(archive, now)
 
 
-def new_base_backup(archive: Archive, now: datetime) -> Manifest:
+def new_base_backup(archive: Archive, now: datetime, server: str) -> Manifest:
     """An order for CloudNativePG. It belongs to the archive, and not to the database."""
     return {
         "apiVersion": CLUSTER_API_VERSION,
@@ -183,6 +188,7 @@ def new_base_backup(archive: Archive, now: datetime) -> Manifest:
         },
         "spec": {
             "cluster": {"name": archive.database},
+            "target": server,
             "method": "plugin",
             "pluginConfiguration": {"name": BACKUP_PLUGIN},
         },
