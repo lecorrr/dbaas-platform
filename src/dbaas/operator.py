@@ -85,9 +85,10 @@ class Operator:
             self._api.list(API_VERSION, "Database"),
             self._api.list("v1", "Pod", labels=DATABASE_LABEL),
         )
+        # Nothing is read here that could be wrong with a single database: a mistake in this function stops everything.
         pods_of = defaultdict(list)
         for pod in pods:
-            pods_of[pod["metadata"]["namespace"], pod["metadata"]["labels"][DATABASE_LABEL]].append(parse_pod(pod))
+            pods_of[pod["metadata"]["namespace"], pod["metadata"]["labels"][DATABASE_LABEL]].append(pod)
         customers = {each["metadata"]["name"] for each in namespaces if "deletionTimestamp" not in each["metadata"]}
         for name in customers:
             self._start(tasks, name, self._look_after_customer, name)
@@ -135,8 +136,9 @@ class Operator:
         await self._apply(customer.boundaries(name))
         self._applied[name] = (0, self._now())
 
-    async def _look_after(self, manifest: Manifest, pods: Sequence[Pod]) -> None:
+    async def _look_after(self, manifest: Manifest, pod_manifests: Sequence[Manifest]) -> None:
         database, before = parse_database(manifest), manifest.get("status", {})
+        pods = [parse_pod(pod) for pod in pod_manifests]
         if database.uid in self._redis and (was_created(before) or any(pod.ready for pod in pods)):
             # Before anything that can fail: a failover does not wait for a repair. But the sentinels of a new database
             # name its primary before that has started, and nobody may write to it earlier than that.

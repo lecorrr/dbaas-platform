@@ -86,6 +86,11 @@ def test_a_pod_says_its_role_in_our_label_or_in_cloudnativepgs() -> None:
     assert nobodys.role is None
 
 
+def test_a_role_that_nobody_knows_is_no_role() -> None:
+    metadata = {"name": "orders-1", "resourceVersion": "1", "labels": {"cnpg.io/instanceRole": "unhealthy"}}
+    assert parse_pod(pod_manifest(metadata=metadata)).role is None
+
+
 def test_a_pod_that_is_going_away_is_not_ready() -> None:
     metadata = pod_manifest()["metadata"] | {"deletionTimestamp": "2026-12-01T12:00:00Z"}
     assert not parse_pod(pod_manifest(metadata=metadata)).ready

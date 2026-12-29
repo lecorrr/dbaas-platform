@@ -218,6 +218,18 @@ def test_one_impossible_database_does_not_stop_the_others(platform: Platform, ca
     assert "shop/old: this version of the platform does not know" in caplog.text
 
 
+def test_a_pod_that_nobody_can_read_does_not_stop_the_failover_of_the_others(
+    carts: Platform, caplog: pytest.LogCaptureFixture
+) -> None:
+    carts.kubernetes.order("orders", "postgresql", "18")
+    carts.kubernetes.add_pod("orders-1", labels={DATABASE_LABEL: "orders", POSTGRES_ROLE_LABEL: "primary"})
+    carts.kubernetes.get("pods", "orders-1")["status"]["conditions"] = [{"nobody": "expected this"}]
+    carts.sentinels.named = [1, 1, 1]
+    carts.round()
+    assert carts.roles() == ["replica", "primary", "replica"]
+    assert "shop/orders: a bug" in caplog.text
+
+
 def test_passwords_are_made_once(carts: Platform) -> None:
     before = carts.kubernetes.get("secrets", "carts-app")["data"]
     carts.now += timedelta(minutes=1)

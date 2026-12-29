@@ -133,11 +133,12 @@ class Pod:
 def parse_pod(manifest: Mapping[str, Any]) -> Pod:
     metadata, labels = manifest["metadata"], manifest["metadata"]["labels"]
     conditions = {each["type"]: each for each in manifest.get("status", {}).get("conditions", [])}
+    # CloudNativePG has more words than these two. "unhealthy" is one, for a primary that has crashed.
     role = labels.get(ROLE_LABEL) or labels.get(POSTGRES_ROLE_LABEL)
     unscheduled = conditions.get("PodScheduled", {})
     return Pod(
         name=metadata["name"],
-        role=Role(role) if role else None,
+        role=Role(role) if role in Role else None,
         ready=conditions.get("Ready", {}).get("status") == "True" and "deletionTimestamp" not in metadata,
         unscheduled=Unscheduled(unscheduled["message"], datetime.fromisoformat(unscheduled["lastTransitionTime"]))
         if unscheduled.get("status") == "False"
