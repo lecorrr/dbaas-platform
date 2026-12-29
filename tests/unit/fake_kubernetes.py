@@ -44,6 +44,12 @@ class FakeKubernetes:
     def add_customer(self, name: str) -> None:
         self._store("namespaces", {"metadata": {"name": name, "labels": {"dbaas.internal/customer": "true"}}})
 
+    def add_door(self, address: str, port: int) -> None:
+        """What deploy/platform/second-site.yaml says."""
+        metadata = {"namespace": "dbaas-system", "name": "second-site"}
+        endpoint = {"addresses": [address], "conditions": {"ready": True}}
+        self._store("endpointslices", {"metadata": metadata, "ports": [{"port": port}], "endpoints": [endpoint]})
+
     def add_pod(self, name: str, *, ready: bool = True, labels: dict[str, str], customer: str = "shop") -> None:
         conditions = [{"type": "Ready", "status": str(ready)}]
         metadata = {"namespace": customer, "name": name, "labels": labels}

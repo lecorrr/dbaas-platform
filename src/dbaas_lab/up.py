@@ -20,6 +20,7 @@ from dbaas_lab.shell import ROOT, LabError, run, wait_until
 _NEEDS_DOCKER = 28
 _NEEDS_MEMORY_GIB = 4
 _CNPG_NAMESPACE = "cnpg-system"
+_PLATFORM = ROOT / "deploy" / "platform"
 # The images once for this computer and once for each server, the databases, and some room to grow.
 _NEEDS_DISK_GB = 12
 
@@ -57,7 +58,8 @@ def up() -> None:
         others = _step("downloads", downloading.result)
         _step("servers", starting.result)
     # Kubernetes takes up to half a minute to find a new kind of object, and nobody can order before that.
-    servers.kubectl("apply", "--server-side", "--filename=/deploy/platform/databases.yaml")
+    first = [f"--filename=/deploy/platform/{name}.yaml" for name in ("0-namespace", "databases")]
+    servers.kubectl("apply", "--server-side", *first)
     _step("loading", lambda: images.load([*others, *own.values()]))
     _step("names", _run_dns_everywhere)
     _step("boundaries", _wait_for_boundaries)
@@ -120,6 +122,9 @@ def _wait_for_boundaries() -> None:
 def _invite_customers() -> None:
     """Before the platform comes, because it writes there from the first moment."""
     second_site.furnish(second_site.PLATFORM)
+    authority = {"ca.crt": second_site.credentials(second_site.PLATFORM)["ca.crt"]}
+    metadata = {"namespace": "dbaas-system", "name": "second-site"}
+    servers.apply({"apiVersion": "v1", "kind": "ConfigMap", "metadata": metadata, "data": authority})
     for customer in customers.CUSTOMERS:
         customers.invite(customer)
 
@@ -177,19 +182,17 @@ def _introduce(program: str, secret: str) -> str:
         "metadata": {"namespace": _CNPG_NAMESPACE, "name": secret},
         "stringData": {"tls.crt": chain, "tls.key": identity.key},
     }
-    servers.kubectl("apply", "--server-side", "--filename=-", stdin=json.dumps(manifest))
+    servers.apply(manifest)
     return base64.b64encode(chain.encode()).decode()
 
 
 def _install_platform(operator_image: str) -> None:
-    folder = ROOT / "deploy" / "platform"
-    manifests = "\n---\n".join(file.read_text() for file in sorted(folder.glob("*.yaml")))
-    released = f"dbaas-platform/operator:{version('dbaas-platform')}"
-    if manifests.count(released) != 1:
-        raise LabError(f"deploy/platform does not name the image {released} once")
-    manifests = manifests.replace(released, operator_image)
+    manifests = "\n---\n".join(file.read_text() for file in sorted(_PLATFORM.glob("*.yaml")))
+    # What runs here is not a released image but the one that was just built.
+    manifests = manifests.replace(f"dbaas-platform/operator:{version('dbaas-platform')}", operator_image)
     servers.kubectl("apply", "--server-side", "--force-conflicts", "--filename=-", stdin=manifests)
-    _wait_for("dbaas-system", "operator")
+    for deployment in ("operator", "backups"):
+        _wait_for("dbaas-system", deployment)
 
 
 def _wait_for(namespace: str, deployment: str) -> None:

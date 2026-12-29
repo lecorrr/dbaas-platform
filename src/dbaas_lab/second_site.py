@@ -23,7 +23,8 @@ if TYPE_CHECKING:
 
 # compose.yaml says the same, and a test compares them.
 ADDRESS, PORT = "10.79.0.20", 8443
-# The address that the platform gives to it inside Kubernetes.
+CONTAINER = "dbaas-second-site"
+# Under this address the databases know it. deploy/platform/second-site.yaml leads from here to there.
 DOOR = "10.43.0.20"
 # The account and the bucket for what belongs to no customer.
 PLATFORM = "platform"

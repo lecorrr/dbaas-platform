@@ -1,6 +1,7 @@
 import hashlib
 import io
 import json
+import re
 import shutil
 import time
 import urllib.request
@@ -11,7 +12,6 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
-import yaml
 
 from dbaas_lab import servers, up
 from dbaas_lab.shell import ROOT, LabError
@@ -104,9 +104,9 @@ def test_customers_are_kept_apart_only_if_the_kernel_shows_what_passes_between_c
     up._wait_for_boundaries()
 
 
-def test_the_operator_that_is_deployed_is_the_one_of_this_version() -> None:
-    """Otherwise "make up" stops, but only after it has built and loaded everything."""
-    documents = yaml.safe_load_all((ROOT / "deploy" / "platform" / "operator.yaml").read_text())
-    deployment = next(each for each in documents if each["kind"] == "Deployment")
-    image = deployment["spec"]["template"]["spec"]["containers"][0]["image"]
-    assert image == f"dbaas-platform/operator:{version('dbaas-platform')}"
+def test_what_is_deployed_is_of_this_version() -> None:
+    """Otherwise "make up" waits for an image that nobody has, but only after it has built and loaded everything."""
+    text = "\n".join(file.read_text() for file in (ROOT / "deploy" / "platform").glob("*.yaml"))
+    images = re.findall(r"dbaas-platform/\S+", text)
+    assert images
+    assert set(images) == {f"dbaas-platform/operator:{version('dbaas-platform')}"}

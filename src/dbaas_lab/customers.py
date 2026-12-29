@@ -27,13 +27,9 @@ def invite(customer: str) -> None:
     second_site.furnish(customer)
     namespace = {"apiVersion": "v1", "kind": "Namespace"}
     metadata = {"name": customer, "labels": {CUSTOMER_LABEL: "true"}}
-    _apply(namespace | {"metadata": metadata})
+    servers.apply(namespace | {"metadata": metadata})
     secret = {"apiVersion": "v1", "kind": "Secret", "metadata": {"namespace": customer, "name": SECOND_SITE}}
-    _apply(secret | {"stringData": second_site.credentials(customer) | {"key": _encryption_key(customer)}})
-
-
-def _apply(manifest: dict[str, Any]) -> None:
-    servers.kubectl("apply", "--server-side", "--filename=-", stdin=json.dumps(manifest))
+    servers.apply(secret | {"stringData": second_site.credentials(customer) | {"key": _encryption_key(customer)}})
 
 
 def _encryption_key(customer: str) -> str:

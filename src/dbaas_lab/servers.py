@@ -3,6 +3,7 @@
 import json
 import secrets
 import time
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
@@ -45,6 +46,10 @@ def kubectl(*arguments: str, stdin: str | None = None, timeout_s: float = 60, vi
 
 def read(*arguments: str, via: str | None = None) -> Any:
     return json.loads(kubectl("get", *arguments, "--output=json", via=via))
+
+
+def apply(manifest: Mapping[str, Any]) -> None:
+    kubectl("apply", "--server-side", "--filename=-", stdin=json.dumps(manifest))
 
 
 def ready() -> list[str]:

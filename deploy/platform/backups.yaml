@@ -1,0 +1,60 @@
+# The program that looks after the backups. It has rights of its own, because it needs others than the operator.
+apiVersion: v1
+kind: ServiceAccount
+metadata: {name: backups, namespace: dbaas-system}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata: {name: way-to-second-site, namespace: dbaas-system}
+rules:
+  - {apiGroups: [discovery.k8s.io], resources: [endpointslices], resourceNames: [second-site], verbs: [get, patch]}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata: {name: way-to-second-site, namespace: dbaas-system}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: way-to-second-site}
+subjects: [{kind: ServiceAccount, name: backups, namespace: dbaas-system}]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: backups, namespace: dbaas-system}
+spec:
+  # One will do. When its server dies, another one is at work half a minute later, and nothing here is in more of a hurry.
+  replicas: 1
+  strategy: {type: Recreate}
+  selector: {matchLabels: {app: dbaas-backups}}
+  template:
+    metadata: {labels: {app: dbaas-backups}}
+    spec:
+      serviceAccountName: backups
+      priorityClassName: system-cluster-critical
+      tolerations:
+        - {key: node.kubernetes.io/unreachable, operator: Exists, effect: NoExecute, tolerationSeconds: 10}
+        - {key: node.kubernetes.io/not-ready, operator: Exists, effect: NoExecute, tolerationSeconds: 10}
+      securityContext: {runAsNonRoot: true, seccompProfile: {type: RuntimeDefault}}
+      containers:
+        - name: backups
+          image: dbaas-platform/operator:0.1.0
+          command: [python, -m, dbaas.backups]
+          env:
+            - {name: KUBERNETES_SERVICE_HOST, valueFrom: {fieldRef: {fieldPath: status.hostIP}}}
+            - {name: KUBERNETES_SERVICE_PORT, value: "6443"}
+          resources:
+            requests: {cpu: 50m, memory: 96Mi}
+            limits: {memory: 96Mi}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+          volumeMounts:
+            - {name: tmp, mountPath: /tmp}
+            - {name: second-site, mountPath: /second-site}
+          # It touches this file after every round.
+          livenessProbe:
+            exec: {command: [sh, -c, 'test $(( $(date +%s) - $(stat -c %Y /tmp/alive) )) -lt 30']}
+            initialDelaySeconds: 30
+            periodSeconds: 10
+      volumes:
+        - {name: tmp, emptyDir: {medium: Memory, sizeLimit: 1Mi}}
+        # How to recognise the store. "make up" writes it.
+        - {name: second-site, configMap: {name: second-site}}

@@ -1,0 +1,19 @@
+# The way to the second site, where the backups lie. Everybody takes this one, so that it can be shut for all at once.
+apiVersion: v1
+kind: Service
+metadata: {name: second-site, namespace: dbaas-system}
+spec:
+  # Written into every database, so it stays the same.
+  clusterIP: 10.43.0.20
+  ports: [{name: s3, port: 8443}]
+---
+# Where it leads. src/dbaas/door.py changes "ready".
+apiVersion: discovery.k8s.io/v1
+kind: EndpointSlice
+metadata:
+  name: second-site
+  namespace: dbaas-system
+  labels: {kubernetes.io/service-name: second-site}
+addressType: IPv4
+ports: [{name: s3, port: 8443}]
+endpoints: [{addresses: [10.79.0.20], conditions: {ready: true}}]

@@ -1,0 +1,6 @@
+# Comes first, because the others are in it.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: dbaas-system
+  labels: {pod-security.kubernetes.io/enforce: restricted}

@@ -6,8 +6,7 @@ import yaml
 
 from dbaas.core.model import IMAGES
 from dbaas_lab import images, second_site, servers
-
-COMPOSE = Path(__file__).parents[2] / "compose.yaml"
+from dbaas_lab.shell import ROOT
 
 
 def test_every_database_image_is_loaded_into_the_servers() -> None:
@@ -15,13 +14,20 @@ def test_every_database_image_is_loaded_into_the_servers() -> None:
 
 
 def test_the_servers_have_the_addresses_that_the_lab_expects() -> None:
-    compose = yaml.safe_load(COMPOSE.read_text())
+    compose = yaml.safe_load((ROOT / "compose.yaml").read_text())
     for name in servers.NAMES:
         service = compose["services"][name]
         assert service["networks"]["servers"]["ipv4_address"] == servers.address(name)
         assert service["container_name"] == servers.container(name)
         assert service["hostname"] == name
     assert compose["services"]["second-site"]["networks"]["servers"]["ipv4_address"] == second_site.ADDRESS
+
+
+def test_the_way_to_the_second_site_leads_there() -> None:
+    service, endpoints = yaml.safe_load_all((ROOT / "deploy" / "platform" / "second-site.yaml").read_text())
+    assert service["spec"]["clusterIP"] == second_site.DOOR
+    assert service["spec"]["ports"] == endpoints["ports"] == [{"name": "s3", "port": second_site.PORT}]
+    assert [each["addresses"] for each in endpoints["endpoints"]] == [[second_site.ADDRESS]]
 
 
 def test_what_an_interrupted_drill_has_left_asleep_is_woken_up(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
