@@ -16,15 +16,19 @@ IN_SYNC = "role:slave\r\nmaster_link_status:up\r\n"
 LOST_ITS_PRIMARY = "role:slave\r\nmaster_link_status:down\r\nmaster_link_down_since_seconds:4\r\n"
 RESTARTED_WITHOUT_PRIMARY = "role:slave\r\nmaster_link_status:down\r\nmaster_link_down_since_seconds:-1\r\n"
 
-# Answers from a folder. An address without a file there is a dead server.
+# Answers from a folder. An address without a file there is a dead server. Some answers are for one look only: before
+# the first sleep, after it, and so on.
 REDIS_CLI = """#!/bin/sh
 while [ "$1" != -h ]; do shift; done
-file="$ANSWERS/$2-$4-$5"
-[ -e "$file" ] && cat "$file"
+for file in "$ANSWERS/$2-$4-$5.$(cat "$ANSWERS/slept")" "$ANSWERS/$2-$4-$5"; do
+  [ -e "$file" ] && exec cat "$file"
+done
 """
-# A script that waits would wait for ever. The first sleep ends it, the way Kubernetes would.
+# A script that waits would wait for ever. The sleep after the last look ends it, the way Kubernetes would.
 SLEEP = """#!/bin/sh
-kill -TERM $PPID
+slept=$(($(cat "$ANSWERS/slept") + 1))
+echo "$slept" >"$ANSWERS/slept"
+[ "$slept" -lt "$LOOKS" ] || kill -TERM $PPID
 """
 SHOW_CONFIG = """#!/bin/sh
 echo "== started with"
@@ -41,8 +45,8 @@ class Server:
     addresses: tuple[str, ...] = ADDRESSES
     sentinels: dict[str, str] = field(default_factory=dict)
     redis: dict[str, str] = field(default_factory=dict)
-    # Who is connected to this Redis.
-    clients: str = ""
+    # What this Redis says about itself and its clients, each time that somebody looks.
+    looks: list[tuple[str, str]] = field(default_factory=list)
     initialised: bool = True
     has_data: bool = True
     # What Sentinel wrote down before it was stopped.
@@ -67,8 +71,11 @@ class Server:
         for address, info in self.redis.items():
             (self.root / "answers" / f"{address}-6379-info").write_text(info)
             (self.root / "answers" / f"{address}-6379-ping").write_text("PONG\r\n")
-            (self.root / "answers" / f"{address}-6379-shutdown").write_text("(Redis stops)\r\n")
-            (self.root / "answers" / f"{address}-6379-client").write_text(self.clients)
+        for number, (info, clients) in enumerate(self.looks):
+            (self.root / "answers" / f"127.0.0.1-6379-info.{number}").write_text(info)
+            (self.root / "answers" / f"127.0.0.1-6379-client.{number}").write_text(clients)
+        (self.root / "answers" / "127.0.0.1-6379-shutdown").write_text("(Redis stops)\r\n")
+        (self.root / "answers" / "slept").write_text("0")
         programs = {"redis-cli": REDIS_CLI, "sleep": SLEEP, "redis-server": SHOW_CONFIG, "redis-sentinel": SHOW_CONFIG}
         for name, text in programs.items():
             program = self.root / "bin" / name
@@ -77,6 +84,7 @@ class Server:
         environment = {
             "PATH": f"{self.root / 'bin'}:{os.environ['PATH']}",
             "ANSWERS": str(self.root / "answers"),
+            "LOOKS": str(len(self.looks)),
             "SERVER": self.name,
             "SERVERS": " ".join(self.addresses),
         }
@@ -215,8 +223,8 @@ def client(name: str, idle: int, user: str = "platform") -> str:
     )
 
 
-OWN, SECOND_ONE = client("sentinel-d03b267a-cmd", 0), client("sentinel-6e2273ee-cmd", 2)
-SILENT = client("sentinel-6e2273ee-cmd", 3) + client("sentinel-a72dd031-cmd", 60)
+OWN, SECOND_ONE = client("sentinel-d03b267a-cmd", 0), client("sentinel-6e2273ee-cmd", 1)
+SILENT = client("sentinel-6e2273ee-cmd", 2) + client("sentinel-a72dd031-cmd", 60)
 
 
 @pytest.mark.parametrize(
@@ -247,9 +255,24 @@ SILENT = client("sentinel-6e2273ee-cmd", 3) + client("sentinel-a72dd031-cmd", 60
     ],
 )
 def test_a_primary_that_is_cut_off_stops(server: Server, info: str, clients: str, *, stops: bool) -> None:
-    server.redis, server.clients = {"127.0.0.1": info}, clients
+    server.looks = [(info, clients)] * 2
     server.remembered = "sentinel monitor carts 10.0.0.1 6379 2\n"
     assert ("(Redis stops)" in server.run("sentinel.sh")) is stops
+
+
+CUT_OFF = (followed_by(), OWN + SILENT)
+
+
+@pytest.mark.parametrize(
+    "then",
+    [(followed_by(), OWN + SECOND_ONE), (followed_by(0), OWN + SILENT), (UP + IN_SYNC, OWN)],
+    ids=["the other sentinels are back", "a replica is back", "it has become a replica"],
+)
+def test_one_look_is_not_enough_to_stop_a_primary(server: Server, then: tuple[str, str]) -> None:
+    """The sentinel that makes a server the primary ends all connections to it except its own."""
+    server.looks = [CUT_OFF, then, CUT_OFF, then]
+    server.remembered = "sentinel monitor carts 10.0.0.1 6379 2\n"
+    assert "(Redis stops)" not in server.run("sentinel.sh")
 
 
 @pytest.mark.parametrize(
