@@ -105,12 +105,20 @@ spec:
     resourceRules:
       - {apiGroups: [dbaas.internal], apiVersions: ["*"], operations: [DELETE], resources: [databases]}
       - {apiGroups: [""], apiVersions: [v1], operations: [DELETE], resources: [namespaces]}
+      # Whoever deletes what a database is deletes all databases, and "kubectl delete -f" on this folder would do it.
+      - apiGroups: [apiextensions.k8s.io]
+        apiVersions: ["*"]
+        operations: [DELETE]
+        resources: [customresourcedefinitions]
+        resourceNames: [databases.dbaas.internal, clusters.postgresql.cnpg.io]
   matchConditions:
-    - name: databases-and-customers
+    - name: no-namespaces-but-those-of-customers
       expression: >-
-        request.resource.resource == 'databases'
-        || (has(oldObject.metadata.labels) && 'dbaas.internal/customer' in oldObject.metadata.labels)
+        request.resource.resource != 'namespaces'
+        || 'dbaas.internal/customer' in oldObject.metadata.?labels.orValue({})
   validations:
+    - expression: request.resource.resource != 'customresourcedefinitions'
+      message: "all databases of all customers would go with it"
     - expression: request.resource.resource != 'databases' || !oldObject.spec.deletionProtection
       messageExpression: "'database ' + oldObject.metadata.name + ' is protected: set deletionProtection to false first'"
     # This way the name stays taken until all parts are gone. Otherwise the next database of that name could get some of
@@ -128,4 +136,43 @@ kind: ValidatingAdmissionPolicyBinding
 metadata: {name: deletion-protection.dbaas.internal}
 spec:
   policyName: deletion-protection.dbaas.internal
+  validationActions: [Deny]
+---
+# Nor does deleting the thing that holds a database together. Without its StatefulSet or its Cluster it loses the disks,
+# and with a new password or address its servers would not find each other any more. A pod or a disk may go, because that
+# is how a broken server is replaced, and everything else comes back by itself.
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata: {name: parts-of-databases.dbaas.internal}
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - {apiGroups: [apps], apiVersions: ["*"], operations: [DELETE], resources: [statefulsets]}
+      - {apiGroups: [postgresql.cnpg.io], apiVersions: ["*"], operations: [DELETE], resources: [clusters]}
+      - apiGroups: [""]
+        apiVersions: [v1]
+        operations: [DELETE]
+        resources: [configmaps, secrets, serviceaccounts, services]
+  matchConditions:
+    - name: a-part-of-a-database
+      expression: >-
+        oldObject.metadata.?ownerReferences.orValue([]).exists(owner,
+        owner.apiVersion.startsWith('dbaas.internal/') || owner.apiVersion.startsWith('postgresql.cnpg.io/'))
+    # Those who clean up behind a database that is deleted as a whole, and the one that looks after PostgreSQL's parts.
+    - name: by-a-person
+      expression: >-
+        !(request.userInfo.username in [
+        'system:serviceaccount:kube-system:generic-garbage-collector',
+        'system:serviceaccount:kube-system:namespace-controller',
+        'system:serviceaccount:cnpg-system:cnpg-manager'])
+  validations:
+    - expression: "false"
+      message: "this is a part of a database, and goes only together with it: dbaas delete"
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata: {name: parts-of-databases.dbaas.internal}
+spec:
+  policyName: parts-of-databases.dbaas.internal
   validationActions: [Deny]

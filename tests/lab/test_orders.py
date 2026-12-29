@@ -134,12 +134,31 @@ def test_a_wrong_order_is_refused(wrong: dict[str, str], message: str) -> None:
         (("patch", "database", "orders", "--type=merge", '--patch={"spec": {"plan": "medium"}}'), "only deletionProt"),
         (("delete", "database", "orders", "--cascade=foreground"), "database orders is protected"),
         (("delete", "namespace", SHOP), "this namespace belongs to a customer"),
+        (("delete", "crd", "databases.dbaas.internal"), "all databases of all customers would go with it"),
+        (("delete", "crd", "clusters.postgresql.cnpg.io"), "all databases of all customers would go with it"),
+        *(
+            (("delete", *part), "this is a part of a database")
+            for part in (
+                ("statefulset", "carts"),
+                ("cluster", "orders"),
+                ("configmap", "carts-initialised"),
+                ("secret", "carts-platform"),
+                ("secret", "orders-ca"),
+                ("service", "carts-0"),
+                ("serviceaccount", "orders"),
+            )
+        ),
     ],
-    ids=["another plan", "a protected database", "a customer's namespace"],
+    ids=lambda each: " ".join(each[:3]) if isinstance(each, tuple) else "",
 )
 def test_not_even_an_administrator_does_this_by_mistake(command: tuple[str, ...], message: str) -> None:
     with pytest.raises(LabError, match=message):
         servers.kubectl(*command, f"--namespace={SHOP}", "--dry-run=server")
+
+
+def test_an_administrator_can_replace_a_broken_server() -> None:
+    for part in ("pod/carts-0", "pvc/data-carts-0"):
+        assert "deleted" in servers.kubectl("delete", part, f"--namespace={SHOP}", "--dry-run=server")
 
 
 def test_there_is_an_end_to_how_many_one_customer_can_order(clinic: Path) -> None:
