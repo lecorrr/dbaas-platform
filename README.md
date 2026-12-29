@@ -1,3 +1,161 @@
 # dbaas-platform
 
-PostgreSQL and Redis as a service on Kubernetes: a customer orders a database, and it survives the loss of a server.
+[![CI](https://github.com/lecorrr/dbaas-platform/actions/workflows/ci.yml/badge.svg)](https://github.com/lecorrr/dbaas-platform/actions/workflows/ci.yml)
+
+Databases as a service for a regional cloud. A customer orders PostgreSQL or Redis with one command, gets an address and
+a password, and never hears of the servers behind it. When one of those dies, another one takes over, and no write that
+was confirmed is lost. It runs on three Kubernetes servers, all on one computer, and one command removes it again.
+
+[Українською](README.uk.md)
+
+The cloud and its customers, a web shop and a clinic, are made up. This is a lab and not a story about production. Every
+time in it was measured on it, and what could not be tried says so.
+
+## What happens when it breaks
+
+Six programs of a customer write while something is broken on purpose. Afterwards every write that was confirmed to them
+is looked up on each of the three servers. Confirmed means that two servers have it: that is a `COMMIT` in PostgreSQL,
+and `WAIT 1` in Redis. `make drill NAME=server-dies` does it again on your computer.
+
+<!-- measured -->
+| Drill | What happens | Nobody could write: PostgreSQL | Redis | Confirmed writes lost |
+| --- | --- | --- | --- | --- |
+| `planned-move` | Both primaries move to another server while people work | 8.3 s | 4.8 s | 0 of 10,337 |
+| `primary-dies` | The main process of both primaries is killed | 17.1 s | 7.8 s | 0 of 9,427 |
+| `primary-hangs` | Both primaries hang: their processes are there and answer nobody | 31.8 s | 8.4 s | 0 of 12,665 |
+| `disk-lost` | Both primaries lose their disk with everything on it | 18.0 s | 8.1 s | 0 of 15,571 |
+| `server-dies` | The server with both primaries loses its power | 41.1 s | 17.4 s | 0 of 10,126 |
+| `server-hangs` | The server with both primaries stands still, and later goes on as if nothing had happened | 59.0 s | 23.4 s | 0 of 16,993 |
+| `server-cut-off` | The server with both primaries loses the network to the others | 41.0 s | 17.3 s | 0 of 24,064 |
+| `two-down` | Two servers, one of them with both primaries, lose their power for a minute. The last one waits | 93.8 s | 101.5 s | 0 of 6,487 |
+| `blackout` | All three servers lose their power at the same moment, and get it back five seconds later | 40.9 s | 39.6 s | 0 of 5,673 |
+
+The longest of 3 runs each, measured on 2026-12-29 with 4 threads and 16 GiB of memory.
+<!-- end -->
+
+[Who decides, where the seconds go, and which settings are not the default](docs/failover.md). Some of these zeros were
+not zeros at first: [what the drills found](docs/what-the-drills-found.md) begins with 1,186 lost writes.
+
+## What is in it
+
+**Ordering.** Kubernetes itself learns what a database is, and refuses an order that makes no sense. An operator, in two
+copies on two servers, turns it into servers, disks, addresses and passwords. What holds a database together can only be
+deleted with it, and whatever else somebody deletes by mistake is back within half a minute.
+
+**PostgreSQL 17 and 18.** [CloudNativePG](https://cloudnative-pg.io/) runs it, and a commit waits until a second server
+has it. If nobody can tell which server has everything, none becomes the primary.
+
+**Redis 8.** The operator runs it itself, with a Sentinel beside each server. A server that starts asks the majority
+first who the primary is, and an empty disk never wins over a full one. A primary that is cut off is stopped before the
+others choose a new one.
+
+**Customers kept apart.** Each has its own network, reads no password but its own, may order five databases, and can
+change nothing else in Kubernetes. Tests try to get from one customer to the other, and to do what only the platform
+may.
+
+**Nine drills**, from a planned move to all three machines without power. They break something on the server where it
+hurts most, and fail when a single confirmed write is missing.
+
+What it must never do, what happens when each part fails, and what the decisions cost:
+[ARCHITECTURE.md](ARCHITECTURE.md).
+
+## Run it
+
+You need Linux on x86-64, Docker Engine 28 or newer, its Compose plugin 2.24 or newer, make and
+[uv](https://docs.astral.sh/uv/). The three servers can take 6 GiB of memory and no more; with two databases they take
+about 2. On the disk the lab takes 9 GB, and it asks for 12. Both are checked before anything starts.
+
+```bash
+make up
+```
+
+The first time this downloads 520 MB. Without the download it took a minute and a half on a machine with 4 threads. If
+something interrupts it, the same command goes on where it was. Then you are the shop, and order something:
+
+```bash
+export KUBECONFIG=.lab/shop.kubeconfig
+```
+
+```bash
+uv run dbaas create carts --engine redis
+```
+
+```text
+carts: Creating, 0 of 3 servers ready
+carts: Creating, 2 of 3 servers ready
+carts: Ready, 3 of 3 servers ready
+carts is ready after 12 s. Its address and password: dbaas uri carts
+```
+
+```bash
+uv run dbaas list
+```
+
+```text
+NAME    ENGINE         PLAN   PHASE  PRIMARY   MESSAGE
+carts   redis 8        small  Ready  carts-0   3 of 3 servers ready
+orders  postgresql 18  small  Ready  orders-1  3 of 3 servers ready
+```
+
+[What a customer gets, and what a program needs to survive a failover](docs/for-customers.md). Now break it:
+
+```bash
+make drill NAME=server-dies
+```
+
+`make drill` alone lists them all.
+
+## It takes memory, and gives it back
+
+| Command | What it does |
+| --- | --- |
+| `make stop` | Stops everything. The databases stay |
+| `make up` | Goes on from there |
+| `make purge` | Deletes the servers, their disks, our images and the keys. The images from the internet stay |
+
+## Checks
+
+```bash
+make check
+```
+
+That is formatting, linting, types, the unit tests, and faults that are put into the core on purpose to see whether a
+test notices. It needs no lab and no Docker. `make test-lab` asks the running lab: the customer's command line from
+order to deletion, what Kubernetes refuses, and whether one customer gets to the other. The pipeline does all of this,
+builds the lab from nothing, and runs every drill.
+
+## Layout
+
+| Folder | What it holds |
+| --- | --- |
+| `src/dbaas` | The product: the operator, and the customer's command line. `core` decides and touches nothing outside |
+| `src/dbaas/pod` | The scripts that run in a Redis pod: start, sentinel, readiness |
+| `src/dbaas_lab` | The provider's side on this computer: the servers, the drills, the measurements |
+| `deploy` | What a database is, the operator, and the changes to CloudNativePG |
+| `lab` | How a container becomes a server, and every image by its digest |
+| `tests` | `unit` needs nothing, `lab` needs the lab |
+
+## What it is not
+
+- **Not three computers.** All servers share one kernel and one power supply. `docker kill` takes a server's processes
+  away, but not what the computer still has in memory for its disk. A real power cut can lose more, and that was not
+  tried.
+- **Not backed up.** Replicas repeat a mistake within a second. Backups to another place come with 0.2.
+- **Not reachable from outside.** Only programs in the customer's own part of Kubernetes get to a database, and Redis
+  does not encrypt its connections.
+- **Not changeable.** An order cannot be changed yet, only deleted: no other plan, no newer version.
+- **Not watched.** Nobody is called at night. Service levels, alerts and what to do about them come with 0.3.
+
+## If it does not start
+
+| What you see | What it is |
+| --- | --- |
+| `Pool overlaps with other one on this address space` | Another network uses 10.79.0.0/24. Change it in `compose.yaml` and in `src/dbaas_lab/servers.py` |
+| `the lab needs Docker Engine on Linux` | Docker Desktop and rootless Docker hide the servers' addresses from this computer |
+| `too many open files` in `docker logs dbaas-server1` | The servers use 62 of the 128 watchers that root may have, and something else has the rest: `sudo sysctl fs.inotify.max_user_instances=512` |
+| `dbaas` cannot import something | A sourced ROS 2 puts its own packages first. `env -u PYTHONPATH uv run dbaas list` |
+
+## License
+
+MIT, see [LICENSE](LICENSE). Redis 8 is not under it: the lab uses the official image, and
+[ARCHITECTURE.md](ARCHITECTURE.md) says what its license means for a cloud.

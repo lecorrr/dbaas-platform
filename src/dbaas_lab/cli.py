@@ -6,6 +6,7 @@ import sys
 
 from dbaas_lab import images, servers
 from dbaas_lab.drills import DRILLS, drill
+from dbaas_lab.measurements import measure
 from dbaas_lab.shell import LabError
 from dbaas_lab.status import status
 from dbaas_lab.up import up
@@ -24,10 +25,14 @@ def main() -> None:
         commands.add_parser(name, help=text)
     drills = commands.add_parser("drill", help="break something while customers write, and count what is lost")
     drills.add_argument("name", nargs="?", choices=DRILLS, help="without a name: the list")
+    measuring = commands.add_parser("measure", help="run all drills several times and write the README's table")
+    measuring.add_argument("--times", type=int, default=3)
     arguments = parser.parse_args()
     try:
         if arguments.command == "drill":
             _drill(arguments.name)
+        elif arguments.command == "measure":
+            measure(arguments.times)
         else:
             {"up": up, "status": status, "stop": servers.stop, "purge": _purge}[arguments.command]()
     except LabError as error:
