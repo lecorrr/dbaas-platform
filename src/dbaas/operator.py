@@ -19,7 +19,7 @@ import httpx
 
 from dbaas import exporter, kubernetes, rounds, sentinel
 from dbaas.core import archive, customer, postgres, postgres_restore, redis
-from dbaas.core.archive import NotRestorableError
+from dbaas.core.archive import Delivery, NotRestorableError
 from dbaas.core.model import (
     API_VERSION,
     CUSTOMER_LABEL,
@@ -30,6 +30,7 @@ from dbaas.core.model import (
     Origin,
     Pod,
     Role,
+    archive_name,
     parse_database,
     parse_pod,
     password_in,
@@ -77,8 +78,8 @@ class Operator:
         self._ask_primary = ask_primary
         self._in_pods = in_pods
         self._now = now
-        # When which state of an order was carried out last.
-        self._applied: dict[str, tuple[int, datetime]] = {}
+        # What was carried out last, and when.
+        self._applied: dict[str, tuple[object, datetime]] = {}
         self._redis: dict[str, RedisAccess] = {}
 
     async def round(self, work: Work) -> None:
@@ -88,33 +89,39 @@ class Operator:
             self._api.list("v1", "Pod", labels=DATABASE_LABEL),
             self._api.list(postgres.CLUSTER_API_VERSION, "Cluster", labels=DATABASE_LABEL),
         )
+        # Not together with the clusters, but after them. `_describe` says why.
+        archives = await self._api.list(API_VERSION, archive.KIND)
         # Nothing is read here that could be wrong with a single database: a mistake in this function stops everything.
         pods_of = defaultdict(list)
         for pod in pods:
             pods_of[pod["metadata"]["namespace"], pod["metadata"]["labels"][DATABASE_LABEL]].append(pod)
         cluster_of = {(each["metadata"]["namespace"], each["metadata"]["name"]): each for each in clusters}
+        archive_of = {(each["metadata"]["namespace"], each["metadata"]["name"]): each for each in archives}
         customers = {each["metadata"]["name"] for each in namespaces if "deletionTimestamp" not in each["metadata"]}
         for name in customers:
             work.start(name, self._look_after_customer, name)
         for each in databases:
             namespace, name = each["metadata"]["namespace"], each["metadata"]["name"]
             if namespace in customers and "deletionTimestamp" not in each["metadata"]:
-                parts = (pods_of[namespace, name], cluster_of.get((namespace, name), {}))
-                work.start(f"{namespace}/{name}", self._look_after, each, *parts)
+                cluster = cluster_of.get((namespace, name), {})
+                its_archive = archive_of.get((namespace, archive_name(name, each["metadata"]["uid"])))
+                work.start(
+                    f"{namespace}/{name}", self._look_after, each, pods_of[namespace, name], cluster, its_archive
+                )
         self._forget_all_but(customers | {each["metadata"]["uid"] for each in databases})
 
     def _forget_all_but(self, known: Set[str]) -> None:
         self._applied = {what: when for what, when in self._applied.items() if what in known}
         self._redis = {uid: access for uid, access in self._redis.items() if uid in known}
 
-    def _is_due(self, what: str, generation: int) -> bool:
+    def _is_due(self, what: str, state: object) -> bool:
         if what not in self._applied:
             return True
-        applied_generation, at = self._applied[what]
-        return applied_generation != generation or self._now() - at >= _REPAIR_AFTER
+        applied, at = self._applied[what]
+        return applied != state or self._now() - at >= _REPAIR_AFTER
 
     async def _look_after_customer(self, name: str) -> None:
-        if not self._is_due(name, 0):
+        if not self._is_due(name, None):
             return
         await self._api.merge("v1", "Namespace", "", name, {"metadata": {"labels": customer.NAMESPACE_LABELS}})
         await self._apply([*customer.boundaries(name), *postgres.object_stores(name)])
@@ -123,9 +130,11 @@ class Operator:
             # The next round makes a new one.
             await self._api.delete("v1", "ResourceQuota", name, quota["metadata"]["name"])
         elif "used" in quota.get("status", {}):
-            self._applied[name] = (0, self._now())
+            self._applied[name] = (None, self._now())
 
-    async def _look_after(self, manifest: Manifest, pod_manifests: Sequence[Manifest], cluster: Manifest) -> None:
+    async def _look_after(
+        self, manifest: Manifest, pod_manifests: Sequence[Manifest], cluster: Manifest, its_archive: Manifest | None
+    ) -> None:
         database, before = parse_database(manifest), manifest.get("status", {})
         pods = [parse_pod(pod) for pod in pod_manifests]
         if database.uid in self._redis and (was_created(before) or any(pod.ready for pod in pods)):
@@ -143,9 +152,17 @@ class Operator:
         if status != before:
             await self._api.replace_status(manifest | {"status": status})
             log.info("%s/%s: %s, %s", database.customer, database.name, status["phase"], status["message"])
-        if beginning is not None and self._is_due(database.uid, database.generation):
-            outdated = await self._carry_out(database, pods, beginning, is_new=not was_created(before))
-            self._applied[database.uid] = (database.generation, self._now())
+        delivery = archive.parse_archive(its_archive).delivery if its_archive else Delivery.WORKS
+        order = (database.generation, delivery)
+        if beginning is not None and self._is_due(database.uid, order):
+            await self._apply(customer.access_to_password(database))
+            outdated = None
+            if database.engine is Engine.POSTGRESQL:
+                # CloudNativePG replaces its servers itself.
+                await self._describe(database, beginning, delivery, cluster)
+            else:
+                outdated = await self._carry_out(database, pods, is_new=not was_created(before))
+            self._applied[database.uid] = (order, self._now())
             if outdated and status["phase"] == Phase.READY:
                 await self._api.evict(database, outdated)
                 log.info("%s/%s: %s is replaced", database.customer, database.name, outdated.name)
@@ -180,16 +197,21 @@ class Operator:
         )
         return postgres_restore.beginning(found, [parse_base_backup(each) for each in backups], origin.moment)
 
-    async def _carry_out(
-        self, database: Database, pods: Sequence[Pod], beginning: Manifest, *, is_new: bool
-    ) -> Pod | None:
-        """Returns a server that has to be replaced, if there is one."""
-        await self._apply(customer.access_to_password(database))
-        if database.engine is Engine.POSTGRESQL:
-            await self._create_once([postgres.platform_secret(database, secrets.token_hex(24))])
-            await self._apply([postgres.cluster(database, beginning)])
-            # CloudNativePG replaces its servers itself.
-            return None
+    async def _describe(self, database: Database, beginning: Manifest, delivery: Delivery, cluster: Manifest) -> None:
+        """Tells CloudNativePG what to run.
+
+        Two of us work at the same time, and one may have been asleep. If it carried out an old decision after the other
+        one has carried out the next, log would be thrown away that the archive counts on. So this fails with
+        ConflictError if the cluster has changed since it was read, and the decision was read after that.
+        """
+        await self._create_once([postgres.platform_secret(database, secrets.token_hex(24))])
+        description = postgres.cluster(database, beginning, delivery)
+        if cluster:
+            description["metadata"]["resourceVersion"] = cluster["metadata"]["resourceVersion"]
+        await self._api.apply(description)
+
+    async def _carry_out(self, database: Database, pods: Sequence[Pod], *, is_new: bool) -> Pod | None:
+        """For a Redis. Returns a server that has to be replaced, if there is one."""
         if is_new:
             # And never later. The servers of a database that works would not know another password.
             theirs, ours = secrets.token_hex(24), secrets.token_hex(24)

@@ -106,6 +106,54 @@ def test_a_postgresql_that_was_there_once_does_not_come_back_empty(orders: Platf
     )
 
 
+def _decide(orders: Platform, delivery: str | None) -> None:
+    """What the program does that looks after the archives."""
+    order = orders.kubernetes.get("databases", "orders")
+    orders.kubernetes.add_archive(archive_name("orders", order["metadata"]["uid"]), order["spec"], [])
+    if delivery:
+        orders.kubernetes.get("archives", archive_name("orders", order["metadata"]["uid"]))["status"] |= {
+            "delivery": delivery,
+            "since": "2026-12-01T12:00:00Z",
+        }
+
+
+def _sends_its_log(orders: Platform) -> bool:
+    sends: bool = orders.kubernetes.get("clusters", "orders")["spec"]["plugins"][0]["enabled"]
+    return sends
+
+
+def test_what_shall_become_of_the_log_is_carried_out_in_the_next_round(orders: Platform) -> None:
+    for delivery, sends in ((None, True), ("waits", True), ("given up", False), ("resumes", True), (None, True)):
+        _decide(orders, delivery)
+        orders.round()
+        assert _sends_its_log(orders) is sends, delivery
+    before = orders.kubernetes.changes
+    orders.round()
+    assert orders.kubernetes.changes == before
+
+
+def test_an_operator_that_was_asleep_does_not_carry_out_an_old_decision(orders: Platform) -> None:
+    slow = orders.another_operator()
+    _decide(orders, "given up")
+    orders.round()
+    orders.now += timedelta(minutes=2)
+
+    async def one_round() -> None:
+        async def answers_after_the_other(primary: str) -> set[str] | None:
+            _decide(orders, "resumes")
+            async with asyncio.TaskGroup() as tasks:
+                await orders.operator.round(Work(tasks))
+            assert _sends_its_log(orders)
+            return orders.followers[primary]
+
+        slow._ask_primary = answers_after_the_other
+        async with asyncio.TaskGroup() as tasks:
+            await slow.round(Work(tasks))
+
+    asyncio.run(one_round())
+    assert _sends_its_log(orders)
+
+
 def test_an_old_primary_that_has_come_back_is_not_a_replica_yet(orders: Platform) -> None:
     """It was cut off. It is ready, too, and does not know that there is another one."""
     orders.kubernetes.get("clusters", "orders")["status"] = {"phase": "Failing over"}

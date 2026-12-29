@@ -2,8 +2,10 @@
 
 from collections.abc import Mapping, Sequence, Set
 from dataclasses import replace
+from datetime import datetime
 from typing import Any
 
+from dbaas.core.archive import Delivery
 from dbaas.core.model import (
     DATABASE_LABEL,
     SECOND_SITE,
@@ -29,10 +31,22 @@ _KUBERNETES_HERE = [
 _PROBE = {"periodSeconds": 3, "timeoutSeconds": 5, "failureThreshold": 3}
 # What a new database begins with. `postgres_restore` has another beginning.
 EMPTY = {"bootstrap": {"initdb": {"database": "app", "owner": "app", "dataChecksums": True}}}
+# The second site gets whole files of the log only. So one is closed after this time even if it is not full, as soon as
+# there is anything in it. If this site is lost, this is what is lost of the data.
+_CLOSED_AFTER = {
+    Delivery.WORKS: "60s",
+    Delivery.RESUMES: "60s",
+    # Nobody waits for them, and each one takes 16 MiB of the disk.
+    Delivery.WAITS: "1h",
+    # Never. By that the platform sees that the log is thrown away.
+    Delivery.GIVEN_UP: "0",
+}
+# Otherwise CloudNativePG would replace all servers to take the program away that sends the log.
+_SERVERS_STAY = {"annotations": {"cnpg.io/reconcilePodSpec": "disabled"}}
 
 
-def cluster(database: Database, beginning: Mapping[str, Any] = EMPTY) -> Manifest:
-    plan = database.plan
+def cluster(database: Database, beginning: Mapping[str, Any] = EMPTY, delivery: Delivery = Delivery.WORKS) -> Manifest:
+    plan, is_given_up = database.plan, delivery is Delivery.GIVEN_UP
     resources = {"cpu": f"{plan.cpu_millis}m", "memory": f"{plan.memory_mib}Mi"}
     spec: Manifest = {
         "instances": database.servers,
@@ -47,7 +61,7 @@ def cluster(database: Database, beginning: Mapping[str, Any] = EMPTY) -> Manifes
         },
         **beginning,
         "postgresql": {
-            "parameters": _parameters(database),
+            "parameters": _parameters(database) | {"archive_timeout": _CLOSED_AFTER[delivery]},
             "pg_hba": ["hostnossl all all all reject"],
         },
         # A server that has to stop does not wait for its clients to leave by themselves. A program that keeps its
@@ -76,6 +90,8 @@ def cluster(database: Database, beginning: Mapping[str, Any] = EMPTY) -> Manifes
         "plugins": [
             {
                 "name": BACKUP_PLUGIN,
+                # Without it a file of the log counts as delivered at once.
+                "enabled": not is_given_up,
                 "isWALArchiver": True,
                 "parameters": {"barmanObjectName": SECOND_SITE, "serverName": database.archive},
             }
@@ -91,7 +107,10 @@ def cluster(database: Database, beginning: Mapping[str, Any] = EMPTY) -> Manifes
             "dataDurability": "required",
             "failoverQuorum": True,
         }
-    return part_of(database, CLUSTER_API_VERSION, "Cluster", database.name) | {"spec": spec}
+    manifest = part_of(database, CLUSTER_API_VERSION, "Cluster", database.name) | {"spec": spec}
+    if is_given_up:
+        manifest["metadata"] |= _SERVERS_STAY
+    return manifest
 
 
 def object_stores(customer: str) -> list[Manifest]:
@@ -176,6 +195,14 @@ def unfinished(cluster: Mapping[str, Any]) -> str:
     return "" if phase == "Cluster in healthy state" else phase[0].lower() + phase[1:]
 
 
+def log_fails_since(cluster: Mapping[str, Any]) -> datetime | None:
+    """Since when the primary cannot deliver its log. None if it can."""
+    for each in cluster.get("status", {}).get("conditions", []):
+        if each["type"] == "ContinuousArchiving" and each["status"] == "False":
+            return datetime.fromisoformat(each["lastTransitionTime"])
+    return None
+
+
 def mark_lost(pods: Sequence[Pod], followers: Set[str]) -> list[Pod]:
     """Finds the replicas that do not follow the primary, by the names of those that do.
 
@@ -207,7 +234,4 @@ def _parameters(database: Database) -> dict[str, str]:
         # How much of its log the primary keeps for a replica that comes back. One that has missed more reads it at the
         # second site.
         "wal_keep_size": f"{disk_mib // 4}MB",
-        # The second site gets whole files of the log only. So one is closed after this time even if it is not full, as
-        # soon as there is anything in it. If this site is lost, this is what is lost of the data.
-        "archive_timeout": "60s",
     }

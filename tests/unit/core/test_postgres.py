@@ -1,8 +1,17 @@
 import pytest
-from unit.core.examples import database, identity, pod
+from unit.core.examples import NOON, database, identity, pod
 
+from dbaas.core.archive import Delivery
 from dbaas.core.model import PLANS, Engine, Manifest, Role
-from dbaas.core.postgres import cluster, mark_lost, object_stores, platform_secret, unfinished
+from dbaas.core.postgres import (
+    EMPTY,
+    cluster,
+    log_fails_since,
+    mark_lost,
+    object_stores,
+    platform_secret,
+    unfinished,
+)
 
 ORDERS = database(name="orders", engine=Engine.POSTGRESQL, version="18")
 
@@ -136,10 +145,39 @@ def test_the_log_goes_to_the_customers_own_place_at_the_second_site() -> None:
     assert cluster(ORDERS)["spec"]["plugins"] == [
         {
             "name": "barman-cloud.cloudnative-pg.io",
+            "enabled": True,
             "isWALArchiver": True,
             "parameters": {"barmanObjectName": "second-site", "serverName": "orders-uid-1"},
         }
     ]
+
+
+@pytest.mark.parametrize(
+    ("delivery", "closed_after"),
+    [(Delivery.WORKS, "60s"), (Delivery.RESUMES, "60s"), (Delivery.WAITS, "1h"), (Delivery.GIVEN_UP, "0")],
+)
+def test_the_servers_stay_whatever_becomes_of_the_log(delivery: Delivery, closed_after: str) -> None:
+    usual, manifest = cluster(ORDERS), cluster(ORDERS, EMPTY, delivery)
+    spec = manifest["spec"]
+    assert spec["postgresql"]["parameters"].pop("archive_timeout") == closed_after
+    is_given_up = delivery is Delivery.GIVEN_UP
+    assert spec["plugins"][0]["enabled"] is not is_given_up
+    # Otherwise all servers would be replaced to get rid of the program that sends the log.
+    annotations = {"cnpg.io/reconcilePodSpec": "disabled"} if is_given_up else None
+    assert manifest["metadata"].pop("annotations", None) == annotations
+    # And nothing else is different.
+    del usual["spec"]["postgresql"]["parameters"]["archive_timeout"]
+    spec["plugins"][0]["enabled"] = True
+    assert manifest == usual
+
+
+def test_cloudnative_pg_says_since_when_the_log_is_not_delivered() -> None:
+    ready = {"type": "Ready", "status": "False", "lastTransitionTime": "2026-12-01T11:00:00Z"}
+    works = {"type": "ContinuousArchiving", "status": "True", "lastTransitionTime": "2026-12-01T11:30:00Z"}
+    fails = works | {"status": "False", "lastTransitionTime": "2026-12-01T12:00:00Z"}
+    assert log_fails_since({"status": {"conditions": [ready, fails]}}) == NOON
+    assert log_fails_since({"status": {"conditions": [ready, works]}}) is None
+    assert log_fails_since({}) is None
 
 
 def test_what_stands_beside_a_server_reserves_all_that_it_may_use() -> None:
