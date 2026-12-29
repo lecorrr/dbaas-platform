@@ -123,20 +123,27 @@ def range_with(archive: Archive, moment: datetime | None) -> Range:
 
 
 def choose(archives: Sequence[Archive], moment: datetime | None, growing: Set[str]) -> Archive:
-    """The one of these that has this second, or may still get it. Those that grow belong to databases that work."""
+    """The one of these that has this second, or else one that may still get it.
+
+    Those that grow belong to databases that work.
+    """
     if not archives:
         raise NotRestorableError("there is nothing of that name")
     if moment is None and len(archives) > 1:
         raise NotRestorableError(f"say which one: {', '.join(sorted(each.name for each in archives))}")
-    refusals = []
+    hopes, refusals = [], []
     for each in archives:
         try:
             range_with(each, moment)
         except NotRestorableError as error:
-            if not (isinstance(error, NotYetError) and each.name in growing):
+            if isinstance(error, NotYetError) and each.name in growing:
+                hopes.append(each)
+            else:
                 refusals.append(str(error))
-                continue
-        return each
+        else:
+            return each
+    if hopes:
+        return hopes[0]
     raise NotRestorableError("; ".join(refusals))
 
 

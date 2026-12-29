@@ -171,6 +171,16 @@ def test_a_moment_belongs_to_one_of_several_databases_of_the_same_name() -> None
         chosen(15)
 
 
+def test_whoever_has_the_moment_goes_before_the_new_database_of_that_name() -> None:
+    """Somebody has ordered an empty one after the loss, and then looks for what was lost."""
+    old = archive(name="orders-old", ranges=(Range(NOON, NOON + timedelta(minutes=10)),))
+    new = archive(name="orders-new")
+    for both in ([old, new], [new, old]):
+        assert choose(both, NOON + timedelta(minutes=5), {"orders-new"}).name == "orders-old"
+        # Nobody has written to the old one since.
+        assert choose(both, NOON + timedelta(minutes=11), {"orders-new"}).name == "orders-new"
+
+
 def test_without_a_moment_somebody_has_to_say_which_one() -> None:
     old = archive(name="orders-old", ranges=(Range(NOON, NOON + timedelta(minutes=10)),))
     assert choose([old], None, set()) == old
