@@ -8,7 +8,7 @@ from dataclasses import dataclass
 
 from dbaas.core.model import API_VERSION, Engine, Manifest, newest_version
 from dbaas.core.state import Phase
-from dbaas.kubernetes import Kubernetes, NotFoundError
+from dbaas.kubernetes import Kubernetes, KubernetesError, NotFoundError
 
 _KIND = "Database"
 
@@ -44,7 +44,7 @@ class Orders:
         """Tells every change on the way, and returns how many seconds it took."""
         started, news = time.monotonic(), ""
         while (waited := time.monotonic() - started) < timeout_s:
-            status = (await self._api.get(API_VERSION, _KIND, self._customer, name)).get("status", {})
+            status = (await self._look_at(name)).get("status", {})
             if status and f"{status['phase']}, {status['message']}" != news:
                 news = f"{status['phase']}, {status['message']}"
                 tell(news)
@@ -74,11 +74,20 @@ class Orders:
         await self._api.delete(API_VERSION, _KIND, self._customer, name)
         while (waited := time.monotonic() - started) < timeout_s:
             try:
-                await self._api.get(API_VERSION, _KIND, self._customer, name)
+                await self._look_at(name)
             except NotFoundError:
                 return waited
             await asyncio.sleep(0.5)
         raise NotReadyError(f"{name} is not gone after {timeout_s:.0f} s. It goes on without you: dbaas list")
+
+    async def _look_at(self, name: str) -> Manifest:
+        """Nothing, if Kubernetes has no answer just now. One of its servers may have died, and that passes."""
+        try:
+            return await self._api.get(API_VERSION, _KIND, self._customer, name)
+        except KubernetesError as error:
+            if 400 <= error.status < 500:
+                raise
+            return {}
 
 
 def table(databases: Sequence[Manifest]) -> str:

@@ -26,7 +26,7 @@ class FakeKubernetes:
         # Called after every request that changed something.
         self.after_change: Callable[[], None] = lambda: None
         self.changes = 0
-        # Requests that fail: the start of "METHOD plural/name", and the HTTP status.
+        # Requests that fail: the start of "METHOD plural/name", and the HTTP status. With 0 there is no answer.
         self.broken: dict[str, int] = {}
         # Whether the part of Kubernetes that counts has found out that there are databases.
         self.counts_databases = True
@@ -62,6 +62,8 @@ class FakeKubernetes:
         plural, namespace, name, subresource = _parse(request.url.path)
         for what, status in self.broken.items():
             if f"{request.method} {plural}/{name}".startswith(what):
+                if not status:
+                    raise httpx.ReadTimeout("", request=request)
                 return _refuse(status, f"{what} is broken")
         if request.method == "GET" and not name:
             return self._list(plural, namespace, request.url.params.get("labelSelector", ""))

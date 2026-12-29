@@ -147,6 +147,34 @@ def test_the_version_is_that_of_the_project(
     assert capsys.readouterr().out == f"dbaas {project['version']}\n"
 
 
+@pytest.mark.parametrize("status", [0, 500], ids=["silence", "an error"])
+@pytest.mark.parametrize("command", [["create", "orders", "--engine", "postgresql"], ["delete", "carts"]], ids=" ".join)
+def test_whoever_waits_does_not_notice_that_a_server_of_kubernetes_dies(
+    kubernetes: FakeKubernetes, monkeypatch: pytest.MonkeyPatch, command: list[str], status: int
+) -> None:
+    async def until_the_others_are_asked(_: float) -> None:
+        kubernetes.broken = {}
+
+    kubernetes.order("carts", "redis", "8")
+    kubernetes.after_change = lambda: kubernetes.get("databases", "orders").update(
+        status={"phase": "Ready", "message": "3 of 3 servers ready"}
+    )
+    kubernetes.broken = {"GET databases/": status}
+    monkeypatch.setattr(asyncio, "sleep", until_the_others_are_asked)
+    dbaas(monkeypatch, *command)
+    assert kubernetes.broken == {}
+
+
+def test_whoever_waits_is_told_that_they_may_not_look(
+    kubernetes: FakeKubernetes, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    kubernetes.order("carts", "redis", "8")
+    kubernetes.broken = {"GET databases/": 403}
+    with pytest.raises(SystemExit) as stopped:
+        dbaas(monkeypatch, "delete", "carts")
+    assert stopped.value.code == "dbaas: GET databases/ is broken"
+
+
 def test_a_database_that_takes_too_long_is_not_given_up(kubernetes: FakeKubernetes) -> None:
     kubernetes.order("carts", "redis", "8")
     customer = orders.Orders(kubernetes.api(), "shop")
