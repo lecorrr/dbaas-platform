@@ -317,6 +317,17 @@ def test_passwords_are_made_once(carts: Platform) -> None:
     assert carts.kubernetes.get("secrets", "carts-app")["data"] == before
 
 
+def test_a_password_that_is_lost_is_not_replaced_by_another_one(carts: Platform) -> None:
+    """The servers know the old one. With a new one nobody could ask the sentinels any more who the primary is."""
+    del carts.kubernetes.objects["secrets", "shop", "carts-platform"]
+    carts.now += timedelta(minutes=1)
+    carts.round()
+    assert carts.kubernetes.names("secrets") == {"carts-app"}
+    carts.sentinels.named = [1, 1, 1]
+    carts.round()
+    assert carts.roles() == ["replica", "primary", "replica"]
+
+
 def _without_accidents(objects: dict[tuple[str, str, str], Manifest]) -> dict[tuple[str, str, str], Manifest]:
     """Without passwords, addresses and version numbers, which differ from run to run."""
     result = {}

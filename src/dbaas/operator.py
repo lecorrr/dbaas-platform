@@ -165,17 +165,18 @@ class Operator:
             await self._api.replace_status(manifest | {"status": status})
             log.info("%s/%s: %s, %s", database.customer, database.name, status["phase"], status["message"])
         if self._is_due(database.uid, database.generation):
-            await self._carry_out(database)
+            await self._carry_out(database, is_new=not was_created(before))
             self._applied[database.uid] = (database.generation, self._now())
 
-    async def _carry_out(self, database: Database) -> None:
+    async def _carry_out(self, database: Database, *, is_new: bool) -> None:
         await self._apply(customer.access_to_password(database))
         if database.engine is Engine.POSTGRESQL:
             await self._apply([postgres.cluster(database)])
             return
-        await self._create_once(
-            redis.secrets(database, customer_password=secrets.token_hex(24), platform_password=secrets.token_hex(24))
-        )
+        if is_new:
+            # And never later. The servers of a database that works would not know another password.
+            theirs, ours = secrets.token_hex(24), secrets.token_hex(24)
+            await self._create_once(redis.secrets(database, customer_password=theirs, platform_password=ours))
         platform_secret = await self._api.get("v1", "Secret", database.customer, redis.platform_secret(database))
         services = await self._apply(redis.server_services(database))
         addresses = [service["spec"]["clusterIP"] for service in services]
