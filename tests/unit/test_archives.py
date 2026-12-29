@@ -160,7 +160,8 @@ def test_a_minute_after_its_creation_a_database_gets_a_base_backup_and_can_be_re
 
 
 def test_nothing_is_written_for_a_database_that_nobody_uses(site: Site) -> None:
-    site.pass_time(5 * MINUTES)
+    # It has two base backups by then.
+    site.pass_time(15 * MINUTES)
     marks, files = site.primary.marks, site.primary.archived
     site.pass_time(3 * HOURS, step=1 * MINUTES)
     assert (site.primary.marks, site.primary.archived) == (marks, files)
@@ -220,7 +221,7 @@ def test_a_failover_begins_a_new_range_with_a_base_backup_of_the_new_primary(sit
 
 def test_a_deleted_database_can_be_restored_for_eight_days(site: Site) -> None:
     site.pass_time(1 * DAYS + 1 * HOURS, step=10 * MINUTES)
-    assert len(site.kubernetes.names("backups")) == 2
+    assert len(site.kubernetes.names("backups")) == 3
     site.kubernetes.objects.pop(("databases", "shop", "orders"))
     site.kubernetes.objects.pop(("clusters", "shop", "orders"))
     deleted = site.now

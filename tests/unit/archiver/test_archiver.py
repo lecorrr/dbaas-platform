@@ -316,7 +316,9 @@ def test_deleted_files_do_not_fill_the_disk_while_the_second_site_is_away(new_po
 
 
 def test_a_base_is_never_much_older_than_a_day(pod: Pod) -> None:
-    for _ in range(24):
+    pod.round()
+    pod.redis.rewrite()
+    for _ in range(23):
         pod.round(seconds=3600)
     assert pod.redis.rewrites == 0
     pod.round(seconds=3600)
@@ -328,6 +330,30 @@ def test_a_base_is_never_much_older_than_a_day(pod: Pod) -> None:
     for _ in range(20):
         pod.round(seconds=3600)
     assert pod.redis.rewrites == 3
+
+
+def test_what_the_first_base_can_be_compared_with_comes_soon_after_it(pod: Pod) -> None:
+    for _ in range(10):
+        pod.round(seconds=60)
+    assert pod.redis.rewrites == 0
+    pod.round(seconds=60)
+    assert pod.redis.rewrites == 1
+    pod.redis.rewrite()
+    for _ in range(20):
+        pod.round(seconds=3600)
+    assert pod.redis.rewrites == 1
+    # Another primary has another log.
+    pod.redis.restart()
+    for _ in range(12):
+        pod.round(seconds=60)
+    assert pod.redis.rewrites == 2
+
+
+def test_no_base_is_asked_for_while_the_last_one_is_on_its_way(pod: Pod) -> None:
+    for _ in range(50):
+        pod.redis.now += 3600 * SECOND
+        pod.archiver.round()
+    assert pod.redis.rewrites == 0
 
 
 def test_it_is_done_when_redis_has_ended_and_everything_was_sent(pod: Pod) -> None:

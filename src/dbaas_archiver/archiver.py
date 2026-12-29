@@ -24,6 +24,8 @@ _NOT_IN_THE_FILE_YET = timedelta(seconds=3)
 _BETWEEN_PIECES = timedelta(seconds=5)
 # So a restore needs at most the log of one day.
 _BASE_IS_OLD = timedelta(days=1)
+# But the first one gets company soon. When there are two, the platform can find out whether the log is good, too.
+_FIRST_IS_ALONE = timedelta(minutes=10)
 _ASK_AGAIN = timedelta(minutes=10)
 # So many sessions are remembered for whoever asks.
 _REMEMBERED = 50
@@ -53,6 +55,10 @@ class Delivered:
     session: str
     first: datetime
     last: datetime
+
+
+def _needs_another(newest: Session, now: datetime) -> bool:
+    return now - newest.first >= (_BASE_IS_OLD if newest.follows_another else _FIRST_IS_ALONE)
 
 
 class Archiver:
@@ -121,9 +127,12 @@ class Archiver:
             for each in self._sessions:
                 each.follow(files)
             newest = self._sessions[-1] if self._sessions else None
-            if newest is None or (newest.has_base and newest.base != files.base):
+            if newest and not newest.has_base:
+                # It is still on its way, and another one would not be there any sooner.
+                return
+            if newest is None or newest.base != files.base:
                 self._begin(files, newest)
-            elif now - newest.first >= _BASE_IS_OLD and now - self._asked_for_base >= _ASK_AGAIN:
+            elif _needs_another(newest, now) and now - self._asked_for_base >= _ASK_AGAIN:
                 self._asked_for_base = now
                 self._server.rewrite_log()
         except aof.NoFilesError:

@@ -161,11 +161,20 @@ def test_a_range_begins_with_its_oldest_base_backup_and_goes_with_its_last_one()
         # One is on its way, or somebody died who was at it.
         ([BaseBackup("one", NOON)], {61 * SECOND: False, HOUR - SECOND: False, HOUR: True}),
         ([BaseBackup("one", NOON, error="no")], {61 * SECOND: False, 299 * SECOND: False, 300 * SECOND: True}),
-        ([base_backup(0 * HOUR)], {24 * HOUR - SECOND: False, 24 * HOUR: True}),
-        # One before the last failover is of no use.
+        # The first one gets one that it can be compared with.
+        ([base_backup(0 * HOUR)], {10 * MINUTE - SECOND: False, 10 * MINUTE: True}),
+        ([base_backup(-HOUR), base_backup(0 * HOUR)], {24 * HOUR - SECOND: False, 24 * HOUR: True}),
+        # Those before the last failover are of no use.
         ([base_backup(0 * HOUR, 5, timeline=2)], {59 * SECOND: False, 60 * SECOND: True}),
-        # A failure does not make the good one older.
-        ([base_backup(0 * HOUR), BaseBackup("one", NOON + HOUR, error="no")], {2 * HOUR: False, 24 * HOUR: True}),
+        (
+            [base_backup(-HOUR, timeline=2), base_backup(0 * HOUR)],
+            {10 * MINUTE - SECOND: False, 10 * MINUTE: True},
+        ),
+        # A failure does not make the good ones older.
+        (
+            [base_backup(-HOUR), base_backup(0 * HOUR), BaseBackup("one", NOON + HOUR, error="no")],
+            {2 * HOUR: False, 24 * HOUR: True},
+        ),
     ],
 )
 def test_a_base_backup_is_due(backups: list[BaseBackup], due: dict[timedelta, bool]) -> None:
@@ -174,7 +183,7 @@ def test_a_base_backup_is_due(backups: list[BaseBackup], due: dict[timedelta, bo
 
 @pytest.mark.parametrize("number", [5, 0xA1B2C3D4E5])
 def test_a_busy_database_gets_its_next_base_backup_sooner(number: int) -> None:
-    backups = [base_backup(0 * HOUR, number)]
+    backups = [base_backup(0 * HOUR, number), base_backup(-HOUR, number)]
     assert not is_base_backup_due(backups, file(number + 1439), NOON, NOON + HOUR)
     assert is_base_backup_due(backups, file(number + 1440), NOON, NOON + HOUR)
 

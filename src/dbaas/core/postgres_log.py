@@ -19,6 +19,8 @@ _SECOND = timedelta(seconds=1)
 _AFTER_A_FAILOVER = timedelta(seconds=60)
 _AFTER_A_FAILURE = timedelta(minutes=5)
 _EVERY = timedelta(hours=24)
+# The first one gets company soon. When there are two, the platform can find out whether the log is good, too.
+_FIRST_IS_ALONE = timedelta(minutes=10)
 # Whoever restores a database reads its log since the last base backup. A file of the log is closed after a minute at
 # the latest, so this is a quiet day. A busy database gets its next base backup sooner.
 _FILES = 24 * 60
@@ -130,10 +132,12 @@ def is_base_backup_due(base_backups: Sequence[BaseBackup], file: str, primary_si
     latest = _latest(base_backups)
     if latest and not latest.first and now - latest.ordered < (_GIVEN_UP if latest.error is None else _AFTER_A_FAILURE):
         return False
-    useful = _latest([each for each in base_backups if each.first and timeline_of(each.file) == timeline_of(file)])
-    if useful is None:
+    useful = [each for each in base_backups if each.first and timeline_of(each.file) == timeline_of(file)]
+    if not useful:
         return now - primary_since >= _AFTER_A_FAILOVER
-    return now - useful.ordered >= _EVERY or _number(file) - _number(useful.file) >= _FILES
+    last = max(useful, key=lambda each: each.ordered)
+    is_time = now - last.ordered >= (_FIRST_IS_ALONE if len(useful) == 1 else _EVERY)
+    return is_time or _number(file) - _number(last.file) >= _FILES
 
 
 def useless(base_backups: Sequence[BaseBackup], now: datetime) -> list[BaseBackup]:

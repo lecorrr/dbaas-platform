@@ -57,6 +57,11 @@ class Session:
     def held_bytes(self) -> int:
         return self._log.held_bytes + (0 if self.has_base else aof.held_bytes(self._base))
 
+    @property
+    def follows_another(self) -> bool:
+        """Whether its base stands for a part of the log of an earlier session."""
+        return bool(self._notes)
+
     def follow(self, files: aof.Files) -> None:
         self._log.follow(files)
 
