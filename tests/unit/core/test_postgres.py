@@ -1,8 +1,8 @@
 import pytest
 from unit.core.examples import database, identity, pod
 
-from dbaas.core.model import PLANS, Engine, Role
-from dbaas.core.postgres import cluster, mark_lost, object_store, platform_secret, unfinished
+from dbaas.core.model import PLANS, Engine, Manifest, Role
+from dbaas.core.postgres import cluster, mark_lost, object_stores, platform_secret, unfinished
 
 ORDERS = database(name="orders", engine=Engine.POSTGRESQL, version="18")
 
@@ -110,7 +110,7 @@ def test_a_server_that_hangs_is_gone_before_another_one_is_promoted() -> None:
 
 
 def test_the_log_goes_to_the_customers_own_place_at_the_second_site() -> None:
-    store = object_store("shop")
+    store, _ = object_stores("shop")
     assert identity(store) == "barmancloud.cnpg.io/v1 ObjectStore shop/second-site"
 
     def key(name: str) -> dict[str, str]:
@@ -127,6 +127,7 @@ def test_the_log_goes_to_the_customers_own_place_at_the_second_site() -> None:
         },
         "wal": {
             "compression": "zstd",
+            "maxParallel": 1,
             "archiveAdditionalCommandArgs": ["--read-timeout=10"],
             "restoreAdditionalCommandArgs": ["--read-timeout=3"],
         },
@@ -143,14 +144,35 @@ def test_the_log_goes_to_the_customers_own_place_at_the_second_site() -> None:
 
 def test_what_stands_beside_a_server_reserves_all_that_it_may_use() -> None:
     """Otherwise Kubernetes ends the whole server first when a computer runs out of memory."""
-    sidecar = object_store("shop")["spec"]["instanceSidecarConfiguration"]
+    store, _ = object_stores("shop")
     everything = {"cpu": "200m", "memory": "192Mi"}
-    assert sidecar["resources"] == {"requests": everything, "limits": everything}
+    assert store["spec"]["instanceSidecarConfiguration"]["resources"] == {"requests": everything, "limits": everything}
 
 
 def test_a_second_site_that_is_away_is_asked_once_each_time() -> None:
-    sidecar = object_store("shop")["spec"]["instanceSidecarConfiguration"]
-    assert sidecar["env"] == [*cluster(ORDERS)["spec"]["env"], {"name": "AWS_MAX_ATTEMPTS", "value": "1"}]
+    for store in object_stores("shop"):
+        environment = store["spec"]["instanceSidecarConfiguration"]["env"]
+        assert environment == [*cluster(ORDERS)["spec"]["env"], {"name": "AWS_MAX_ATTEMPTS", "value": "1"}]
+
+
+def test_a_restore_reads_the_same_place_in_more_of_a_hurry() -> None:
+    always, at_a_restore = object_stores("shop")
+    assert identity(at_a_restore) == "barmancloud.cnpg.io/v1 ObjectStore shop/second-site-for-restores"
+    log = at_a_restore["spec"]["configuration"].pop("wal")
+    assert log == always["spec"]["configuration"].pop("wal") | {"maxParallel": 4}
+    assert at_a_restore["spec"]["configuration"] == always["spec"]["configuration"]
+    assert at_a_restore["spec"]["instanceSidecarConfiguration"]["resources"] == {
+        "requests": {"cpu": "200m", "memory": "320Mi"},
+        "limits": {"cpu": "2", "memory": "320Mi"},
+    }
+
+
+def test_a_database_begins_empty_unless_the_order_says_otherwise() -> None:
+    spec = cluster(ORDERS)["spec"]
+    assert spec["bootstrap"] == {"initdb": {"database": "app", "owner": "app", "dataChecksums": True}}
+    assert "externalClusters" not in spec
+    recovery: Manifest = {"bootstrap": {"recovery": {"source": "origin"}}, "externalClusters": [{"name": "origin"}]}
+    assert cluster(ORDERS, recovery)["spec"] == spec | recovery
 
 
 def test_a_move_waits_twenty_seconds_for_the_log_and_not_an_hour() -> None:

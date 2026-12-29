@@ -18,6 +18,8 @@ from dbaas.core.model import (
 CLUSTER_API_VERSION = "postgresql.cnpg.io/v1"
 PLATFORM_USER = "dbaas_platform"
 BACKUP_PLUGIN = "barman-cloud.cloudnative-pg.io"
+# The second site once more, for whoever reads there: in a hurry, and as long as it takes.
+STORE_FOR_RESTORES = f"{SECOND_SITE}-for-restores"
 # Each program asks the Kubernetes on its own computer. Otherwise the death of another computer could take the lease
 # away from a primary that is well, because it was just talking to the Kubernetes there.
 _KUBERNETES_HERE = [
@@ -25,9 +27,11 @@ _KUBERNETES_HERE = [
     {"name": "KUBERNETES_SERVICE_PORT", "value": "6443"},
 ]
 _PROBE = {"periodSeconds": 3, "timeoutSeconds": 5, "failureThreshold": 3}
+# What a new database begins with. `postgres_restore` has another beginning.
+EMPTY = {"bootstrap": {"initdb": {"database": "app", "owner": "app", "dataChecksums": True}}}
 
 
-def cluster(database: Database) -> Manifest:
+def cluster(database: Database, beginning: Mapping[str, Any] = EMPTY) -> Manifest:
     plan = database.plan
     resources = {"cpu": f"{plan.cpu_millis}m", "memory": f"{plan.memory_mib}Mi"}
     spec: Manifest = {
@@ -41,7 +45,7 @@ def cluster(database: Database) -> Manifest:
             "podAntiAffinityType": "required",
             "topologyKey": "kubernetes.io/hostname",
         },
-        "bootstrap": {"initdb": {"database": "app", "owner": "app", "dataChecksums": True}},
+        **beginning,
         "postgresql": {
             "parameters": _parameters(database),
             "pg_hba": ["hostnossl all all all reject"],
@@ -90,17 +94,30 @@ def cluster(database: Database) -> Manifest:
     return part_of(database, CLUSTER_API_VERSION, "Cluster", database.name) | {"spec": spec}
 
 
-def object_store(customer: str) -> Manifest:
+def object_stores(customer: str) -> list[Manifest]:
     """How the servers of this customer reach the second site, with this customer's key."""
+    always = {"cpu": "200m", "memory": "192Mi"}
+    # Four files of the log at a time, or whoever restores a busy day waits for an hour. Nothing else runs in this pod.
+    at_a_restore = {"cpu": "200m", "memory": "320Mi"}
+    return [
+        _object_store(customer, SECOND_SITE, {"requests": always, "limits": always}),
+        _object_store(
+            customer,
+            STORE_FOR_RESTORES,
+            {"requests": at_a_restore, "limits": at_a_restore | {"cpu": "2"}},
+            files_at_once=4,
+        ),
+    ]
 
+
+def _object_store(customer: str, name: str, resources: Manifest, files_at_once: int = 1) -> Manifest:
     def key(name: str) -> Manifest:
         return {"name": SECOND_SITE, "key": name}
 
-    resources = {"cpu": "200m", "memory": "192Mi"}
     return {
         "apiVersion": "barmancloud.cnpg.io/v1",
         "kind": "ObjectStore",
-        "metadata": {"namespace": customer, "name": SECOND_SITE},
+        "metadata": {"namespace": customer, "name": name},
         "spec": {
             "configuration": {
                 "destinationPath": f"s3://{customer}/",
@@ -114,6 +131,7 @@ def object_store(customer: str) -> Manifest:
                 },
                 "wal": {
                     "compression": "zstd",
+                    "maxParallel": files_at_once,
                     "archiveAdditionalCommandArgs": ["--read-timeout=10"],
                     "restoreAdditionalCommandArgs": ["--read-timeout=3"],
                 },
@@ -122,7 +140,7 @@ def object_store(customer: str) -> Manifest:
             },
             "instanceSidecarConfiguration": {
                 "env": [*_KUBERNETES_HERE, {"name": "AWS_MAX_ATTEMPTS", "value": "1"}],
-                "resources": {"requests": resources, "limits": resources},
+                "resources": resources,
             },
         },
     }
