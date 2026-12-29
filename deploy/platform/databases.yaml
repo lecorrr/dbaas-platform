@@ -28,6 +28,11 @@ spec:
             # Names of pods, services and secrets begin with it, and a label may not be longer than 63 characters.
             - rule: self.metadata.name.size() <= 40 && self.metadata.name.matches('^[a-z]([-a-z0-9]*[a-z0-9])?$')
               message: a name has up to 40 lower-case letters, digits and dashes, and begins with a letter
+            # Another database would have a part of that name, or the customer has something: an account, rights, a disk.
+            - rule: "!self.metadata.name.matches('^(customer|default|data-.*|.*-(app|primary))$')"
+              message: >-
+                the platform needs this name: a database is not called customer or default, and its name does not begin
+                with data- or end with -app or -primary
           properties:
             spec:
               type: object

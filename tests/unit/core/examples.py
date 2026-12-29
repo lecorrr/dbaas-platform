@@ -5,6 +5,15 @@ from dbaas.core.model import PLANS, Database, Engine, Manifest, Pod, Role, Unsch
 
 NOON = datetime(2026, 12, 1, 12, tzinfo=UTC)
 
+# The kind of everything that CloudNativePG makes for a database, and what comes before and after the database's name.
+MADE_BY_CLOUDNATIVE_PG = {
+    *((kind, "", "") for kind in ("FailoverQuorum", "Lease", "Role", "RoleBinding", "ServiceAccount")),
+    *(("PodDisruptionBudget", "", end) for end in ("", "-primary")),
+    *(("Secret", "", f"-{end}") for end in ("app", "ca", "replication", "server")),
+    *(("Service", "", f"-{end}") for end in ("r", "ro", "rw")),
+    *((kind, "", f"-{number}") for kind in ("Pod", "PersistentVolumeClaim") for number in range(1, 10)),
+}
+
 
 def identity(manifest: Manifest) -> str:
     """What Kubernetes finds an object by."""

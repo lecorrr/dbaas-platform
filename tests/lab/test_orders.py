@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+import re
 import subprocess
 import sys
 from collections.abc import Iterator
@@ -10,6 +11,7 @@ from typing import Any
 
 import pytest
 from lab.programs import run_as
+from unit.core.examples import MADE_BY_CLOUDNATIVE_PG
 
 from dbaas.core.customer import DATABASES_PER_CUSTOMER
 from dbaas.core.model import API_VERSION, Engine
@@ -115,6 +117,8 @@ def test_a_right_order_is_taken() -> None:
     [
         ({"name": "a" * 41}, "a name has up to 40 lower-case letters"),
         ({"name": "9lives"}, "begins with a letter"),
+        # Another database that is called web has rights of this name.
+        ({"name": "web-app"}, "the platform needs this name"),
         ({"engine": "mysql"}, 'Unsupported value: "mysql"'),
         ({"plan": "huge"}, 'Unsupported value: "huge"'),
         ({"version": "16"}, "versions on offer: postgresql 17 and 18, redis 8"),
@@ -159,6 +163,23 @@ def test_not_even_an_administrator_does_this_by_mistake(command: tuple[str, ...]
 def test_an_administrator_can_replace_a_broken_server() -> None:
     for part in ("pod/carts-0", "pvc/data-carts-0"):
         assert "deleted" in servers.kubectl("delete", part, f"--namespace={SHOP}", "--dry-run=server")
+
+
+def test_we_know_all_parts_whose_names_cloudnative_pg_chooses() -> None:
+    """The order form refuses names that collide with these. A new version may have more of them."""
+    kinds = servers.kubectl("api-resources", "--namespaced", "--verbs=list", "--output=name").split()
+    items = servers.read(",".join(kinds), f"--namespace={SHOP}", "--ignore-not-found")["items"]
+    of_postgresql = [
+        each
+        for each in items
+        if any(
+            owner["apiVersion"].startswith("postgresql.cnpg.io/")
+            for owner in each["metadata"].get("ownerReferences", [])
+        )
+    ]
+    names = {(each["kind"], re.sub(r"-\d+$", "-1", each["metadata"]["name"])) for each in of_postgresql}
+    assert len(names) > 10
+    assert {(kind, *name.split("orders")) for kind, name in names} <= MADE_BY_CLOUDNATIVE_PG
 
 
 def test_there_is_an_end_to_how_many_one_customer_can_order(clinic: Path) -> None:
