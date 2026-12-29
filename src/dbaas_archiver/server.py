@@ -11,7 +11,7 @@ from redis.retry import Retry
 
 @dataclass(frozen=True)
 class State:
-    # Another one after every start.
+    # Another one after every start, and whenever it has become the primary.
     run: str
     is_primary: bool
     # How many seconds ago the best replica said last that it follows. None if there is no replica.
@@ -54,7 +54,7 @@ def state_in(info: Mapping[str, Any]) -> State | None:
         return None
     replicas = [info[f"slave{number}"] for number in range(info["connected_slaves"])]
     return State(
-        run=info["run_id"],
+        run=f"{info['run_id']}/{info['master_replid2']}",
         is_primary=info["role"] == "master",
         lag_seconds=min((each["lag"] for each in replicas if each["state"] == "online"), default=None),
         has_files=info["aof_enabled"] == 1 and not (info["aof_rewrite_in_progress"] or info["aof_rewrite_scheduled"]),

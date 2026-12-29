@@ -21,11 +21,12 @@ aof_rewrite_in_progress:0
 aof_rewrite_scheduled:0
 # Replication
 role:master
+master_replid2:0000000000000000000000000000000000000000
 connected_slaves:2
 slave0:ip=10.43.106.60,port=6379,state=online,offset=3557652,lag=4,io-thread=0
 slave1:ip=10.43.216.178,port=6379,state=online,offset=3557652,lag=1,io-thread=0
 """
-STATE = State("7b6cec13b619f4dc9214f10b8286ed38fc148ad0", is_primary=True, lag_seconds=1, has_files=True)
+STATE = State("7b6cec13b619f4dc9214f10b8286ed38fc148ad0/0", is_primary=True, lag_seconds=1, has_files=True)
 
 
 def state(*changes: tuple[str, str]) -> State | None:
@@ -52,6 +53,13 @@ def test_a_primary_may_have_no_replica() -> None:
 def test_a_replica_says_that_it_is_one() -> None:
     replica = [("role:master", "role:slave"), ("connected_slaves:2", "connected_slaves:0")]
     assert state(*replica) == replace(STATE, is_primary=False, lag_seconds=None)
+
+
+def test_a_primary_that_was_a_replica_in_between_is_not_the_same_any_more() -> None:
+    """This can pass unseen while the second site does not answer. Its second ID is that of the last one it followed."""
+    followed = "3dffece0397b451ea6823acef10f413818fb6afd"
+    now = state(("replid2:0000000000000000000000000000000000000000", f"replid2:{followed}"))
+    assert now == replace(STATE, run=f"7b6cec13b619f4dc9214f10b8286ed38fc148ad0/{followed}")
 
 
 def test_a_redis_that_is_still_reading_its_files_has_no_answer_yet() -> None:
