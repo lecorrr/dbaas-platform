@@ -3,14 +3,13 @@
 import asyncio
 import json
 import re
-import subprocess
-import sys
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
+from functools import partial
 from pathlib import Path
 from typing import Any
 
 import pytest
-from lab.programs import run_as
+from lab.programs import OURS, delete_ours, run_as
 from unit.core.examples import MADE_BY_CLOUDNATIVE_PG
 
 from dbaas.core.customer import DATABASES_PER_CUSTOMER
@@ -20,35 +19,20 @@ from dbaas.orders import Order, Orders
 from dbaas_lab import servers
 from dbaas_lab.customers import CLINIC, SHOP
 from dbaas_lab.shell import LabError, wait_until
+from lab import programs
 
 pytestmark = pytest.mark.usefixtures("clinic", "clean_up")
-
-# In front of the name of every database that these tests order. Others may belong to whoever tries out the lab.
-OURS = "lab-test-"
 
 
 @pytest.fixture
 def clean_up(clinic: Path) -> Iterator[None]:
-    """Also what a test has left behind that failed, or was interrupted."""
-    api, customer = from_kubeconfig(clinic)
-    orders = Orders(api, customer)
-
-    async def delete_ours() -> None:
-        async with api:
-            names = [each["metadata"]["name"] for each in await orders.all()]
-            ours = [name for name in names if name.startswith(OURS)]
-            await asyncio.gather(*(orders.set_protection(name, protected=False) for name in ours))
-            await asyncio.gather(*(orders.delete(name) for name in ours))
-
     yield
-    asyncio.run(delete_ours())
+    delete_ours(clinic)
 
 
-def dbaas(*arguments: str) -> str:
-    """The customer's command line, the way a customer starts it."""
-    program = Path(sys.executable).with_name("dbaas")
-    result = subprocess.run([program, *arguments], capture_output=True, text=True, timeout=120, check=False)
-    return (result.stdout if result.returncode == 0 else f"refused: {result.stderr}").strip()
+@pytest.fixture
+def dbaas(clinic: Path) -> Callable[..., str]:
+    return partial(programs.dbaas, clinic)
 
 
 def left_of(name: str) -> list[str]:
@@ -69,7 +53,7 @@ def left_of(name: str) -> list[str]:
     ]
 
 
-def test_an_order_from_the_first_to_the_last_day() -> None:
+def test_an_order_from_the_first_to_the_last_day(dbaas: Callable[..., str]) -> None:
     assert "lab-test-archive is ready" in dbaas(
         "create", "lab-test-archive", "--engine=postgresql", "--version=17", "--single"
     )
@@ -85,7 +69,7 @@ def test_an_order_from_the_first_to_the_last_day() -> None:
     wait_until(lambda: left_of("lab-test-archive") == [], "nothing is left of the database", 30)
 
 
-def test_the_next_database_of_the_same_name_has_nothing_of_the_last_one() -> None:
+def test_the_next_database_of_the_same_name_has_nothing_of_the_last_one(dbaas: Callable[..., str]) -> None:
     write = "import redis, sys; print(redis.Redis.from_url(sys.argv[1]).incr('visits'))"
     passwords = set()
     for _ in range(2):

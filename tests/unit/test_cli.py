@@ -1,12 +1,15 @@
 import asyncio
 import sys
 import tomllib
+from datetime import UTC, datetime
 from pathlib import Path
+from typing import Any
 
 import pytest
 from unit.fake_kubernetes import FakeKubernetes
 
 from dbaas import cli, orders
+from dbaas.core.model import archive_name
 from dbaas.kubernetes import Kubernetes
 
 
@@ -99,7 +102,96 @@ def test_delete_waits_until_nothing_is_left(
     kubernetes.order("carts", "redis", "8")
     dbaas(monkeypatch, "delete", "carts")
     assert kubernetes.names("databases") == set()
-    assert capsys.readouterr().out == "carts is deleted after 0 s\n"
+    assert capsys.readouterr().out == "carts is deleted after 0 s. What can be restored of it: dbaas backups\n"
+
+
+ORDERS = {"engine": "postgresql", "version": "18", "plan": "medium"}
+CARTS = {"engine": "redis", "version": "8", "plan": "small"}
+
+
+def span(begin: str, end: str) -> dict[str, Any]:
+    return {"from": f"2026-12-01T{begin}Z", "until": f"2026-12-01T{end}Z"}
+
+
+def test_backups_shows_what_can_be_restored(
+    kubernetes: FakeKubernetes, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    spans = [span("12:00:00", "13:00:01"), span("10:00:00", "11:00:00")]
+    kubernetes.add_archive("orders-0a1b2c3d", ORDERS, spans, message="its database is deleted")
+    kubernetes.add_archive("carts-0a1b2c3d", CARTS, [], message="nothing has arrived")
+    dbaas(monkeypatch, "backups")
+    assert capsys.readouterr().out.splitlines() == [
+        "ARCHIVE          DATABASE  ENGINE         FROM                  UNTIL                 MESSAGE",
+        "carts-0a1b2c3d   carts     redis 8                                                    nothing has arrived",
+        "orders-0a1b2c3d  orders    postgresql 18  2026-12-01T12:00:00Z  2026-12-01T13:00:01Z  its database is deleted",
+        "orders-0a1b2c3d  orders    postgresql 18  2026-12-01T10:00:00Z  2026-12-01T11:00:00Z",
+    ]
+
+
+@pytest.mark.parametrize("name", ["orders", "orders-0a1b2c3d"])
+def test_restore_orders_a_database_like_the_old_one(
+    kubernetes: FakeKubernetes, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], name: str
+) -> None:
+    monkeypatch.setattr(orders.Orders, "wait_until_ready", _no_wait)
+    kubernetes.add_archive("orders-0a1b2c3d", ORDERS, [span("12:00:00", "13:00:00")])
+    kubernetes.add_archive("carts-0a1b2c3d", CARTS, [span("12:00:00", "13:00:00")])
+    # The same second in Kyiv.
+    dbaas(monkeypatch, "restore", name, "--as", "found", "--to", "2026-12-01T14:03:00.7+02:00")
+    assert kubernetes.get("databases", "found")["spec"] == {
+        **ORDERS,
+        "highlyAvailable": True,
+        "restoreFrom": {"archive": "orders-0a1b2c3d", "time": "2026-12-01T12:03:00Z"},
+    }
+    assert "everything of orders-0a1b2c3d until 2026-12-01T12:03:00Z" in capsys.readouterr().out
+
+
+def test_restore_without_a_time_takes_everything_and_can_do_with_one_server(
+    kubernetes: FakeKubernetes, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setattr(orders.Orders, "wait_until_ready", _no_wait)
+    kubernetes.add_archive("carts-0a1b2c3d", CARTS, [span("12:00:00", "13:00:00")])
+    dbaas(monkeypatch, "restore", "carts", "--as", "found", "--single")
+    spec = kubernetes.get("databases", "found")["spec"]
+    assert spec == {**CARTS, "highlyAvailable": False, "restoreFrom": {"archive": "carts-0a1b2c3d"}}
+    assert "everything of carts-0a1b2c3d that has arrived" in capsys.readouterr().out
+
+
+def test_a_moment_that_is_still_on_its_way_can_be_ordered(
+    kubernetes: FakeKubernetes, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(orders.Orders, "wait_until_ready", _no_wait)
+    uid = kubernetes.order("carts", "redis", "8")["metadata"]["uid"]
+    name = archive_name("carts", uid)
+    kubernetes.add_archive(name, CARTS | {"database": "carts"}, [span("12:00:00", "13:00:00")])
+    dbaas(monkeypatch, "restore", "carts", "--as", "found", "--to", "2026-12-01T13:00:30Z")
+    assert kubernetes.get("databases", "found")["spec"]["restoreFrom"]["archive"] == name
+
+
+@pytest.mark.parametrize(
+    ("time", "message"),
+    [
+        ("2026-12-01T13:00:30Z", "dbaas: the second site has carts-0a1b2c3d until 2026-12-01T13:00:00Z"),
+        ("2026-12-01T11:00:00Z", "dbaas: carts-0a1b2c3d goes back to 2026-12-01T12:00:00Z and no further"),
+        (f"{datetime.now(UTC).year + 1}-01-01T00:00:00Z", "is in the future"),
+    ],
+)
+def test_nothing_is_ordered_that_cannot_be_restored(
+    kubernetes: FakeKubernetes, monkeypatch: pytest.MonkeyPatch, time: str, message: str
+) -> None:
+    kubernetes.add_archive("carts-0a1b2c3d", CARTS, [span("12:00:00", "13:00:00")])
+    with pytest.raises(SystemExit) as stopped:
+        dbaas(monkeypatch, "restore", "carts", "--as", "found", "--to", time)
+    assert message in str(stopped.value.code)
+    assert kubernetes.names("databases") == set()
+
+
+@pytest.mark.parametrize("time", ["2026-12-01T13:00:00", "13:00", "yesterday"])
+def test_a_time_says_in_which_zone_it_is(
+    kubernetes: FakeKubernetes, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], time: str
+) -> None:
+    with pytest.raises(SystemExit):
+        dbaas(monkeypatch, "restore", "carts", "--as", "found", "--to", time)
+    assert f"{time!r} is no time like 2026-12-31T23:59:59Z or 2026-12-31T23:59:59+02:00" in capsys.readouterr().err
 
 
 def test_list_says_that_a_database_is_being_deleted(

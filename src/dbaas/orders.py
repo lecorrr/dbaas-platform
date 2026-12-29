@@ -5,8 +5,11 @@ import base64
 import time
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
+from datetime import UTC, datetime
 
-from dbaas.core.model import API_VERSION, Engine, Manifest, newest_version
+from dbaas.core import archive
+from dbaas.core.archive import NotRestorableError
+from dbaas.core.model import API_VERSION, Engine, Manifest, archive_name, newest_version
 from dbaas.core.state import Phase
 from dbaas.kubernetes import Kubernetes, KubernetesError, NotFoundError
 
@@ -37,8 +40,7 @@ class Orders:
             "plan": order.plan,
             "highlyAvailable": order.highly_available,
         }
-        metadata = {"namespace": self._customer, "name": order.name}
-        await self._api.create({"apiVersion": API_VERSION, "kind": _KIND, "metadata": metadata, "spec": spec})
+        await self._order(order.name, spec)
 
     async def wait_until_ready(self, name: str, tell: Callable[[str], None], timeout_s: float = 300) -> float:
         """Tells every change on the way, and returns how many seconds it took."""
@@ -80,6 +82,34 @@ class Orders:
             await asyncio.sleep(0.5)
         raise NotReadyError(f"{name} is not gone after {timeout_s:.0f} s. It goes on without you: dbaas list")
 
+    async def archives(self) -> list[Manifest]:
+        return await self._api.list(API_VERSION, archive.KIND, namespace=self._customer)
+
+    async def restore(self, name: str, new_name: str, moment: datetime | None, *, highly_available: bool) -> Manifest:
+        """Returns what the new database begins with. The name is that of a database or of an archive."""
+        if moment and moment > datetime.now(UTC):
+            raise NotRestorableError(f"{moment:%Y-%m-%dT%H:%M:%SZ} is in the future")
+        archives, databases = await asyncio.gather(self.archives(), self.all())
+        called = [archive.parse_archive(each) for each in archives]
+        growing = {archive_name(each["metadata"]["name"], each["metadata"]["uid"]) for each in databases}
+        chosen = archive.choose([each for each in called if name in (each.name, each.database)], moment, growing)
+        origin = {"archive": chosen.name} | ({"time": f"{moment:%Y-%m-%dT%H:%M:%SZ}"} if moment else {})
+        await self._order(
+            new_name,
+            {
+                "engine": chosen.engine.value,
+                "version": chosen.version,
+                "plan": chosen.plan.name,
+                "highlyAvailable": highly_available,
+                "restoreFrom": origin,
+            },
+        )
+        return origin
+
+    async def _order(self, name: str, spec: Manifest) -> None:
+        metadata = {"namespace": self._customer, "name": name}
+        await self._api.create({"apiVersion": API_VERSION, "kind": _KIND, "metadata": metadata, "spec": spec})
+
     async def _look_at(self, name: str) -> Manifest:
         """Nothing, if Kubernetes has no answer just now. One of its servers may have died, and that passes."""
         try:
@@ -98,6 +128,22 @@ def table(databases: Sequence[Manifest]) -> str:
             status = {"phase": "Deleting"}
         ordered = [each["metadata"]["name"], f"{spec['engine']} {spec['version']}", spec["plan"]]
         rows.append(ordered + [status.get(key, "") for key in ("phase", "primary", "message")])
+    return _aligned(rows)
+
+
+def table_of_archives(archives: Sequence[Manifest]) -> str:
+    """A line for every range. Between two of them nothing can be restored."""
+    rows = [["ARCHIVE", "DATABASE", "ENGINE", "FROM", "UNTIL", "MESSAGE"]]
+    for each in archives:
+        spec, status = each["spec"], each.get("status", {})
+        name = [each["metadata"]["name"], spec["database"], f"{spec['engine']} {spec['version']}"]
+        ranges = [[one["from"], one["until"]] for one in status.get("ranges", [])] or [["", ""]]
+        messages = [status.get("message", "")] + [""] * len(ranges)
+        rows += [[*name, *one, message] for one, message in zip(ranges, messages, strict=False)]
+    return _aligned(rows)
+
+
+def _aligned(rows: Sequence[Sequence[str]]) -> str:
     widths = [max(map(len, column)) for column in zip(*rows, strict=True)]
     return "\n".join(
         "  ".join(cell.ljust(width) for cell, width in zip(row, widths, strict=True)).rstrip() for row in rows
