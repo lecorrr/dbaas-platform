@@ -32,8 +32,8 @@ than a lost order.
      ── clinic ────────────────────────────────────────────────────────────────────────────────────
 ```
 
-A customer is a namespace with the label `dbaas.internal/customer`. Each server has a hard limit of 2 GiB of memory,
-nothing starts with the computer, and no port is published. The lab has room for three small databases with three
+A customer is a namespace with the label `dbaas.internal/customer`. Each server has a hard limit of 3 GiB of memory,
+nothing starts with the computer, and no port is published. The lab has room for four small databases with three
 servers each.
 
 ## How an order becomes a database

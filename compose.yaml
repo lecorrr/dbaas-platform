@@ -11,8 +11,8 @@ x-server: &server
   privileged: true
   entrypoint: [/bin/sh, /lab/server.sh]
   tmpfs: [/run, /var/run]
-  mem_limit: 2g
-  memswap_limit: 2g
+  mem_limit: 3g
+  memswap_limit: 3g
   logging: {driver: json-file, options: {max-size: 10m, max-file: "2"}}
   secrets: [cluster-token]
 

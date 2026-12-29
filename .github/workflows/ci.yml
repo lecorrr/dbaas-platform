@@ -42,7 +42,7 @@ jobs:
 
   lab:
     needs: check
-    # The three servers may take 6 GiB. A public repository gets runners with 16 GiB, and a private one only with 8.
+    # The three servers may take 9 GiB. A public repository gets runners with 16 GiB, and a private one only with 8.
     if: ${{ !github.event.repository.private }}
     runs-on: ubuntu-24.04
     timeout-minutes: 45

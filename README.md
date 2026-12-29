@@ -62,8 +62,8 @@ What it must never do, what happens when each part fails, and what the decisions
 ## Run it
 
 You need Linux on x86-64, Docker Engine 28 or newer, its Compose plugin 2.24 or newer, make and
-[uv](https://docs.astral.sh/uv/). The three servers can take 6 GiB of memory and no more; with two databases they take
-about 2. On the disk the lab takes 9 GB, and it asks for 12. Both are checked before anything starts.
+[uv](https://docs.astral.sh/uv/). The three servers can take 9 GiB of memory and no more; with two databases they take
+about 2.5. On the disk the lab takes 9 GB, and it asks for 12. Both are checked before anything starts.
 
 ```bash
 make up
