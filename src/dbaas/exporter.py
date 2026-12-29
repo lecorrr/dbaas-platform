@@ -9,6 +9,8 @@ _PORT = 9187
 _FOLLOWER = re.compile(
     r'^cnpg_pg_stat_replication_flush_diff_bytes\{.*application_name="([^"]+)".*\} (?!NaN)', re.MULTILINE
 )
+# Otherwise some numbers are missing, or old. That happens when the customer's programs hold all connections.
+_COMPLETE = re.compile(r"^cnpg_last_error 0$", re.MULTILINE)
 
 
 async def followers(http: httpx.AsyncClient, primary: str) -> set[str] | None:
@@ -18,4 +20,4 @@ async def followers(http: httpx.AsyncClient, primary: str) -> set[str] | None:
         answer.raise_for_status()
     except httpx.HTTPError:
         return None
-    return set(_FOLLOWER.findall(answer.text))
+    return set(_FOLLOWER.findall(answer.text)) if _COMPLETE.search(answer.text) else None

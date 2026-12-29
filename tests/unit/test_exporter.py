@@ -14,7 +14,14 @@ cnpg_pg_stat_replication_flush_diff_bytes{application_name="orders-1",client_add
 cnpg_pg_stat_replication_flush_diff_bytes{application_name="orders-3",client_addr="10.42.2.35/32",client_port="47074",usename="streaming_replica"} NaN
 cnpg_pg_stat_replication_flush_diff_bytes{application_name="orders-4",client_addr="10.42.2.36/32",client_port="47076",usename="streaming_replica"} 0
 cnpg_pg_stat_replication_write_diff_bytes{application_name="orders-5",client_addr="10.42.2.37/32",client_port="47078",usename="streaming_replica"} 0
+# TYPE cnpg_last_error gauge
+cnpg_last_error 0
 """  # noqa: E501
+# When the customer's programs hold every connection that PostgreSQL has for them and for whoever counts.
+CANNOT_ASK = """\
+cnpg_collector_up{cluster="orders"} 0
+cnpg_last_error 1
+"""
 
 
 def ask(answer: httpx.Response | httpx.HTTPError) -> tuple[set[str] | None, list[str]]:
@@ -40,11 +47,18 @@ def test_the_primary_names_the_servers_that_receive_its_log() -> None:
 
 
 def test_a_primary_that_nobody_follows_says_so() -> None:
-    assert ask(httpx.Response(200, text="cnpg_collector_up 1\n"))[0] == set()
+    assert ask(httpx.Response(200, text="cnpg_last_error 0\n"))[0] == set()
 
 
 @pytest.mark.parametrize(
-    "answer", [httpx.ConnectTimeout("nobody there"), httpx.ReadTimeout("silence"), httpx.Response(500)]
+    "answer",
+    [
+        httpx.ConnectTimeout("nobody there"),
+        httpx.ReadTimeout("silence"),
+        httpx.Response(500),
+        httpx.Response(200, text=CANNOT_ASK),
+    ],
+    ids=["nobody there", "silence", "an error", "no connection left"],
 )
 def test_no_answer_is_not_the_same_as_no_followers(answer: httpx.Response | httpx.HTTPError) -> None:
     assert ask(answer)[0] is None
