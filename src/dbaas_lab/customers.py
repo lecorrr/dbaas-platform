@@ -61,16 +61,20 @@ def program(customer: str, name: str, arguments: Sequence[str]) -> dict[str, Any
 
 
 def _token(customer: str) -> str:
-    deadline = time.monotonic() + 60
+    deadline = time.monotonic() + 90
     while True:
         try:
-            return servers.kubectl(
-                "create", "token", "customer", f"--namespace={customer}", f"--duration={_VALID_FOR}"
-            ).strip()
+            quota = servers.read("resourcequota", "databases", f"--namespace={customer}")
+            if "used" in quota["status"]:
+                return servers.kubectl(
+                    "create", "token", "customer", f"--namespace={customer}", f"--duration={_VALID_FOR}"
+                ).strip()
+            reason = "Kubernetes does not count databases yet"
         except LabError as error:
-            if time.monotonic() > deadline:
-                raise LabError(f"the platform has not set up {customer} within a minute: {error}") from error
-            time.sleep(0.5)
+            reason = str(error)
+        if time.monotonic() > deadline:
+            raise LabError(f"the platform has not set up {customer} within 90 s: {reason}")
+        time.sleep(0.5)
 
 
 def _config(customer: str, token: str) -> dict[str, Any]:

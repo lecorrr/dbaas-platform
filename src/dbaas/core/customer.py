@@ -13,7 +13,7 @@ NAMESPACE_LABELS = {"pod-security.kubernetes.io/enforce": "restricted"}
 
 
 def boundaries(customer: str) -> list[Manifest]:
-    return [_network_policy(customer), _quota(customer), *_account(customer)]
+    return [_network_policy(customer), *_account(customer)]
 
 
 def access_to_password(database: Database) -> list[Manifest]:
@@ -37,10 +37,19 @@ def _network_policy(customer: str) -> Manifest:
     }
 
 
-def _quota(customer: str) -> Manifest:
+def quota(customer: str) -> Manifest:
     return _object(customer, "v1", "ResourceQuota", "databases") | {
         "spec": {"hard": {f"count/databases.{GROUP}": str(DATABASES_PER_CUSTOMER)}}
     }
+
+
+def is_too_early(answer: Manifest) -> bool:
+    """Kubernetes needs up to half a minute to find a new kind of object, and counts what it knows when a quota is new.
+
+    One from before that has no number of databases. So it refuses every order, for up to five minutes.
+    """
+    status = answer.get("status", {})
+    return "hard" in status and "used" not in status
 
 
 def _account(customer: str) -> list[Manifest]:

@@ -86,6 +86,26 @@ def test_a_customer_gets_boundaries_before_anything_is_ordered(platform: Platfor
     assert labels["pod-security.kubernetes.io/enforce"] == "restricted"
 
 
+def test_a_customer_can_order_as_soon_as_kubernetes_counts_databases(platform: Platform) -> None:
+    """A quota that it saw before that refuses every order."""
+
+    def quota() -> Manifest:
+        return platform.kubernetes.get("resourcequotas", "databases")
+
+    platform.kubernetes.counts_databases = False
+    for _ in range(3):
+        platform.round()
+    assert "used" not in quota()["status"]
+    platform.kubernetes.counts_databases = True
+    platform.round()
+    platform.round()
+    assert "used" in quota()["status"]
+    made = quota()["metadata"]["uid"]
+    platform.now += timedelta(minutes=1)
+    platform.round()
+    assert quota()["metadata"]["uid"] == made
+
+
 def test_an_order_in_a_namespace_that_is_no_customers_is_left_alone(platform: Platform) -> None:
     platform.kubernetes.order("orders", "postgresql", "18", customer="kube-system")
     platform.round()

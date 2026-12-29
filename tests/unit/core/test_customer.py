@@ -1,3 +1,4 @@
+import pytest
 from unit.core.examples import database, identity
 
 from dbaas.core import customer
@@ -9,7 +10,7 @@ def boundaries() -> dict[str, Manifest]:
 
 
 def test_what_every_customer_gets() -> None:
-    parts = [*customer.boundaries("shop"), *customer.access_to_password(database())]
+    parts = [*customer.boundaries("shop"), customer.quota("shop"), *customer.access_to_password(database())]
     assert sorted(identity(each) for each in parts) == [
         "networking.k8s.io/v1 NetworkPolicy shop/only-this-customer",
         "rbac.authorization.k8s.io/v1 Role shop/carts-app",
@@ -40,7 +41,20 @@ def test_only_the_customer_and_the_platform_reach_a_customers_pods() -> None:
 
 
 def test_a_customer_cannot_order_without_end() -> None:
-    assert boundaries()["ResourceQuota"]["spec"] == {"hard": {"count/databases.dbaas.internal": "5"}}
+    assert customer.quota("shop")["spec"] == {"hard": {"count/databases.dbaas.internal": "5"}}
+
+
+@pytest.mark.parametrize(
+    ("answer", "too_early"),
+    [
+        ({}, False),
+        ({"status": {}}, False),
+        ({"status": {"hard": {"count/databases.dbaas.internal": "5"}}}, True),
+        ({"status": {"hard": {"count/databases.dbaas.internal": "5"}, "used": {}}}, False),
+    ],
+)
+def test_a_quota_from_before_there_were_databases(answer: Manifest, too_early: bool) -> None:
+    assert customer.is_too_early(answer) is too_early
 
 
 def test_a_customer_may_order_databases_and_nothing_else() -> None:

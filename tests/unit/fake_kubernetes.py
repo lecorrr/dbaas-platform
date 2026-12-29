@@ -28,6 +28,8 @@ class FakeKubernetes:
         self.changes = 0
         # Requests that fail: the start of "METHOD plural/name", and the HTTP status.
         self.broken: dict[str, int] = {}
+        # Whether the part of Kubernetes that counts has found out that there are databases.
+        self.counts_databases = True
 
     def api(self) -> Kubernetes:
         return Kubernetes(httpx.AsyncClient(transport=httpx.MockTransport(self._handle)), ["https://fake"])
@@ -95,9 +97,16 @@ class FakeKubernetes:
             return httpx.Response(200, json=self.objects.pop(key))
         new = old | {"status": body["status"]} if subresource == "status" else _merged(old, body)
         stored = self._store(key[0], new)
+        if key[0] == "resourcequotas" and "status" not in stored:
+            self._count(stored)
         self.changes += 1
         self.after_change()
         return httpx.Response(200, json=stored)
+
+    def _count(self, quota: Manifest) -> None:
+        """Kubernetes counts when a quota is new, after that request has been answered, and hardly ever again."""
+        used = {"used": dict.fromkeys(quota["spec"]["hard"], "0")} if self.counts_databases else {}
+        self._store("resourcequotas", quota | {"status": {"hard": quota["spec"]["hard"], **used}})
 
     def _store(self, plural: str, manifest: Manifest) -> Manifest:
         metadata = manifest["metadata"]

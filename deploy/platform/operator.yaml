@@ -17,6 +17,7 @@ rules:
   - apiGroups: [""]
     resources: [configmaps, resourcequotas, services, serviceaccounts]
     verbs: [create, patch]
+  - {apiGroups: [""], resources: [resourcequotas], verbs: [delete]}
   - {apiGroups: [apps], resources: [statefulsets], verbs: [create, patch]}
   - {apiGroups: [networking.k8s.io], resources: [networkpolicies], verbs: [create, patch]}
   - {apiGroups: [policy], resources: [poddisruptionbudgets], verbs: [create, patch]}

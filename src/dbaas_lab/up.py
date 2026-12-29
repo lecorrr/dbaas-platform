@@ -31,6 +31,8 @@ def up() -> None:
         own = _step("images", images.build)
         others = _step("downloads", downloading.result)
         _step("servers", starting.result)
+    # Kubernetes takes up to half a minute to find a new kind of object, and nobody can order before that.
+    servers.kubectl("apply", "--server-side", "--filename=/deploy/platform/databases.yaml")
     _step("loading", lambda: images.load([*others, *own.values()]))
     _step("names", _run_dns_everywhere)
     _step("postgresql", _install_cloudnative_pg)

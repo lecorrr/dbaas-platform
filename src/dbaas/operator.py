@@ -137,7 +137,12 @@ class Operator:
             return
         await self._api.merge("v1", "Namespace", "", name, {"metadata": {"labels": customer.NAMESPACE_LABELS}})
         await self._apply(customer.boundaries(name))
-        self._applied[name] = (0, self._now())
+        quota = await self._api.apply(customer.quota(name))
+        if customer.is_too_early(quota):
+            # The next round makes a new one.
+            await self._api.delete("v1", "ResourceQuota", name, quota["metadata"]["name"])
+        elif "used" in quota.get("status", {}):
+            self._applied[name] = (0, self._now())
 
     async def _look_after(self, manifest: Manifest, pod_manifests: Sequence[Manifest], cluster: Manifest) -> None:
         database, before = parse_database(manifest), manifest.get("status", {})
