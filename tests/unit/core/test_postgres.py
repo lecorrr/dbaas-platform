@@ -183,26 +183,38 @@ def test_cloudnative_pg_says_since_when_the_log_is_not_delivered() -> None:
 def test_what_stands_beside_a_server_reserves_all_that_it_may_use() -> None:
     """Otherwise Kubernetes ends the whole server first when a computer runs out of memory."""
     store, _ = object_stores("shop")
-    everything = {"cpu": "200m", "memory": "192Mi"}
-    assert store["spec"]["instanceSidecarConfiguration"]["resources"] == {"requests": everything, "limits": everything}
+    resources = store["spec"]["instanceSidecarConfiguration"]["resources"]
+    assert resources["limits"] == {"cpu": "200m", "memory": "192Mi"}
+    # A number of tries is hidden there.
+    assert resources["requests"].pop("ephemeral-storage")
+    assert resources["requests"] == resources["limits"]
 
 
-def test_a_second_site_that_is_away_is_asked_once_each_time() -> None:
-    for store in object_stores("shop"):
-        environment = store["spec"]["instanceSidecarConfiguration"]["env"]
-        assert environment == [*cluster(ORDERS)["spec"]["env"], {"name": "AWS_MAX_ATTEMPTS", "value": "1"}]
+def test_only_a_restore_waits_for_a_second_site_that_is_away() -> None:
+    """Its pod gets the environment of the servers. Nothing but the resources comes from the store for restores."""
+    always, at_a_restore = [store["spec"]["instanceSidecarConfiguration"] for store in object_stores("shop")]
+    assert at_a_restore["env"] == always["env"]
+    assert always["env"] == [
+        *cluster(ORDERS)["spec"]["env"],
+        {"name": "AWS_RETRY_MODE", "value": "standard"},
+        {"name": "AWS_MAX_ATTEMPTS", "valueFrom": {"resourceFieldRef": {"resource": "requests.ephemeral-storage"}}},
+    ]
+    assert always["resources"]["requests"]["ephemeral-storage"] == "1"
+    assert at_a_restore["resources"]["requests"]["ephemeral-storage"] == "100"
 
 
 def test_a_restore_reads_the_same_place_in_more_of_a_hurry() -> None:
     always, at_a_restore = object_stores("shop")
     assert identity(at_a_restore) == "barmancloud.cnpg.io/v1 ObjectStore shop/second-site-for-restores"
     log = at_a_restore["spec"]["configuration"].pop("wal")
-    assert log == always["spec"]["configuration"].pop("wal") | {"maxParallel": 4}
-    assert at_a_restore["spec"]["configuration"] == always["spec"]["configuration"]
-    assert at_a_restore["spec"]["instanceSidecarConfiguration"]["resources"] == {
-        "requests": {"cpu": "200m", "memory": "320Mi"},
-        "limits": {"cpu": "2", "memory": "320Mi"},
+    assert log == always["spec"]["configuration"].pop("wal") | {
+        "maxParallel": 4,
+        "restoreAdditionalCommandArgs": ["--read-timeout=30"],
     }
+    assert at_a_restore["spec"]["configuration"] == always["spec"]["configuration"]
+    resources = at_a_restore["spec"]["instanceSidecarConfiguration"]["resources"]
+    assert resources["limits"] == {"cpu": "2", "memory": "320Mi"}
+    assert resources["requests"] == {"cpu": "200m", "memory": "320Mi", "ephemeral-storage": "100"}
 
 
 def test_a_database_begins_empty_unless_the_order_says_otherwise() -> None:

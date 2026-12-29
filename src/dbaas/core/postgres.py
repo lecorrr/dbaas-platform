@@ -1,7 +1,7 @@
 """PostgreSQL: CloudNativePG runs it, and this module tells CloudNativePG what to run."""
 
 from collections.abc import Mapping, Sequence, Set
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from datetime import datetime
 from typing import Any
 
@@ -113,23 +113,43 @@ def cluster(database: Database, beginning: Mapping[str, Any] = EMPTY, delivery: 
     return manifest
 
 
+@dataclass(frozen=True)
+class _Reading:
+    """How somebody reads the log at the second site."""
+
+    files_at_once: int
+    # For how long the second site may be silent, and how often it is asked before it counts as away.
+    silence_seconds: int
+    tries: int
+
+
+# A replica gets the same from the primary.
+_IN_PASSING = _Reading(files_at_once=1, silence_seconds=3, tries=1)
+# PostgreSQL takes the first file that it does not get for the end of the log. So whoever restores waits for it for a
+# quarter of an hour. And without several files at a time, a busy day would take an hour.
+_TO_THE_END = _Reading(files_at_once=4, silence_seconds=30, tries=100)
+# The plugin gives the pod that restores the environment of the servers, and only the resources are its own. So the
+# number of tries travels there: as a request for so many bytes of disk.
+_TRIES = "ephemeral-storage"
+
+
 def object_stores(customer: str) -> list[Manifest]:
     """How the servers of this customer reach the second site, with this customer's key."""
     always = {"cpu": "200m", "memory": "192Mi"}
-    # Four files of the log at a time, or whoever restores a busy day waits for an hour. Nothing else runs in this pod.
+    # For several files at a time. Nothing else runs in this pod.
     at_a_restore = {"cpu": "200m", "memory": "320Mi"}
     return [
-        _object_store(customer, SECOND_SITE, {"requests": always, "limits": always}),
+        _object_store(customer, SECOND_SITE, {"requests": always, "limits": always}, _IN_PASSING),
         _object_store(
             customer,
             STORE_FOR_RESTORES,
             {"requests": at_a_restore, "limits": at_a_restore | {"cpu": "2"}},
-            files_at_once=4,
+            _TO_THE_END,
         ),
     ]
 
 
-def _object_store(customer: str, name: str, resources: Manifest, files_at_once: int = 1) -> Manifest:
+def _object_store(customer: str, name: str, resources: Manifest, reading: _Reading) -> Manifest:
     def key(name: str) -> Manifest:
         return {"name": SECOND_SITE, "key": name}
 
@@ -150,16 +170,20 @@ def _object_store(customer: str, name: str, resources: Manifest, files_at_once: 
                 },
                 "wal": {
                     "compression": "zstd",
-                    "maxParallel": files_at_once,
+                    "maxParallel": reading.files_at_once,
                     "archiveAdditionalCommandArgs": ["--read-timeout=10"],
-                    "restoreAdditionalCommandArgs": ["--read-timeout=3"],
+                    "restoreAdditionalCommandArgs": [f"--read-timeout={reading.silence_seconds}"],
                 },
                 # Otherwise a backup waits for the next checkpoint, which takes up to five minutes.
                 "data": {"compression": "zstd", "immediateCheckpoint": True},
             },
             "instanceSidecarConfiguration": {
-                "env": [*_KUBERNETES_HERE, {"name": "AWS_MAX_ATTEMPTS", "value": "1"}],
-                "resources": resources,
+                "env": [
+                    *_KUBERNETES_HERE,
+                    {"name": "AWS_RETRY_MODE", "value": "standard"},
+                    {"name": "AWS_MAX_ATTEMPTS", "valueFrom": {"resourceFieldRef": {"resource": f"requests.{_TRIES}"}}},
+                ],
+                "resources": resources | {"requests": resources["requests"] | {_TRIES: str(reading.tries)}},
             },
         },
     }
