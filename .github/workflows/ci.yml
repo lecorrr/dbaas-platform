@@ -44,8 +44,37 @@ jobs:
     needs: check
     # The three servers may take 9 GiB. A public repository gets runners with 16 GiB, and a private one only with 8.
     if: ${{ !github.event.repository.private }}
+    name: lab (${{ matrix.part }})
     runs-on: ubuntu-24.04
     timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - part: tests
+            commands: |
+              make test-lab
+              make stop
+              make up
+              make status
+          # A drill fails when more confirmed writes are missing afterwards than may be. Here that is none.
+          - part: something breaks
+            commands: |
+              make drill NAME=planned-move
+              make drill NAME=primary-dies
+              make drill NAME=much-at-once
+              make drill NAME=primary-hangs
+              make drill NAME=disk-lost
+              make drill NAME=second-site-hangs
+              make drill NAME=server-dies
+              make drill NAME=server-hangs
+              make drill NAME=server-cut-off
+              make drill NAME=two-down
+              make drill NAME=blackout
+          - part: something is lost
+            commands: |
+              make drill NAME=data-deleted
+              make drill NAME=all-servers-lost
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -57,25 +86,7 @@ jobs:
       - run: uv sync --locked
       - name: Build the lab from nothing
         run: make up
-      - name: Tests against the lab
-        run: make test-lab
-      # A drill fails when a single confirmed write is missing afterwards.
-      - run: make drill NAME=planned-move
-      - run: make drill NAME=primary-dies
-      - run: make drill NAME=much-at-once
-      - run: make drill NAME=primary-hangs
-      - run: make drill NAME=disk-lost
-      - run: make drill NAME=second-site-hangs
-      - run: make drill NAME=server-dies
-      - run: make drill NAME=server-hangs
-      - run: make drill NAME=server-cut-off
-      - run: make drill NAME=two-down
-      - run: make drill NAME=blackout
-      - name: Stop and start, as at the end of a day
-        run: |
-          make stop
-          make up
-          make status
+      - run: ${{ matrix.commands }}
       - name: What the servers say
         if: failure()
         run: |
@@ -87,6 +98,7 @@ jobs:
             docker exec "dbaas-$server" sh -c 'tail -n 60 /var/log/pods/*/*/*.log' || true
             echo "::endgroup::"
           done
+          docker logs --tail 50 dbaas-second-site || true
       - name: Remove it, and look whether anything is left
         run: |
           make purge

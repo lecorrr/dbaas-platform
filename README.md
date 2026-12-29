@@ -17,7 +17,7 @@ Six programs of a customer write while something is broken on purpose. Afterward
 is looked up on each of the three servers. Confirmed means that two servers have it: that is a `COMMIT` in PostgreSQL,
 and `WAIT 1` in Redis. `make drill NAME=server-dies` does it again on your computer.
 
-<!-- measured -->
+<!-- faults -->
 | Drill | What happens | Nobody could write: PostgreSQL | Redis | Confirmed writes lost |
 | --- | --- | --- | --- | --- |
 | `planned-move` | Both primaries move to another server while people work | 8.3 s | 4.8 s | 0 of 10,337 |
@@ -35,6 +35,9 @@ The longest of 3 runs each, measured on 2026-12-29 with 4 threads and 16 GiB of 
 
 [Who decides, where the seconds go, and which settings are not the default](docs/failover.md). Some of these zeros were
 not zeros at first: [what the drills found](docs/what-the-drills-found.md) begins with 1,186 lost writes.
+
+<!-- losses -->
+<!-- end -->
 
 ## What is in it
 

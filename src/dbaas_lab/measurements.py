@@ -1,20 +1,22 @@
-"""What the drills have measured: one file with every run, and the table in the README that is made from it."""
+"""What the drills have measured: one file with every run, and the tables in the README that are made from it."""
 
 import json
 import os
-import re
-from collections.abc import Mapping
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import asdict
 from datetime import UTC, datetime
 from typing import Any
 
 from dbaas_lab.drills import DRILLS, drill
+from dbaas_lab.faults import FAULTS
+from dbaas_lab.losses import LOSSES
 from dbaas_lab.shell import ROOT, LabError, run
 from dbaas_lab.verdict import in_words
 
 FILE = ROOT / "measurements.json"
 README = ROOT / "README.md"
-_TABLE = re.compile(r"(<!-- measured -->\n).*?(<!-- end -->)", re.DOTALL)
+_END = "<!-- end -->"
+_ENGINES = ("postgresql", "redis")
 
 
 def measure(times: int) -> None:
@@ -37,35 +39,51 @@ def _as_json(name: str) -> dict[str, Any]:
 
 
 def filled(page: str, measured: Mapping[str, Any]) -> str:
-    """The page with the table of these measurements in it."""
-    new, count = _TABLE.subn(lambda match: f"{match[1]}{table(measured)}{match[2]}", page)
-    if count != 1:
-        raise LabError("the page needs one place for the table: <!-- measured --> and below it <!-- end -->")
-    return new
+    """The page with the tables of these measurements in it."""
+    for name, table in (("faults", table_of_faults(measured)), ("losses", table_of_losses(measured))):
+        before, begins, rest = page.partition(f"<!-- {name} -->\n")
+        _, ends, after = rest.partition(_END)
+        if not ends:
+            raise LabError(f"the page needs one place for the table: <!-- {name} --> and below it {_END}")
+        page = before + begins + table + ends + after
+    return page
 
 
-def table(measured: Mapping[str, Any]) -> str:
-    lines = [
-        "| Drill | What happens | Nobody could write: PostgreSQL | Redis | Confirmed writes lost |",
-        "| --- | --- | --- | --- | --- |",
-    ]
-    for name, runs in measured["runs"].items():
+def table_of_faults(measured: Mapping[str, Any]) -> str:
+    rows = []
+    for name, runs in _runs_of(FAULTS, measured).items():
         verdicts = [verdict for each in runs for verdict in each.values()]
         lost, confirmed = (sum(each[what] for each in verdicts) for what in ("confirmed_lost", "confirmed"))
-        cells = [
-            f"`{name}`",
-            DRILLS[name].text,
-            *(
-                f"{max(each[engine]['nobody_could_write_s'] for each in runs):.1f} s"
-                for engine in ("postgresql", "redis")
-            ),
-            f"{lost} of {confirmed:,}",
-        ]
-        lines.append(f"| {' | '.join(cells)} |")
+        seconds = [f"{_longest(runs, engine, 'nobody_could_write_s'):.1f} s" for engine in _ENGINES]
+        rows.append([f"`{name}`", FAULTS[name].text, *seconds, f"{lost} of {confirmed:,}"])
+    head = ["Drill", "What happens", "Nobody could write: PostgreSQL", "Redis", "Confirmed writes lost"]
+    return _table(head, rows, measured)
+
+
+def table_of_losses(measured: Mapping[str, Any]) -> str:
+    rows = []
+    for name, runs in _runs_of(LOSSES, measured).items():
+        back = [f"{_longest(runs, engine, 'back_after_s'):.0f} s" for engine in _ENGINES]
+        missing = [_longest(runs, engine, "missing_s") for engine in _ENGINES]
+        last = [f"the last {seconds:.0f} s" if seconds else "nothing" for seconds in missing]
+        rows.append([f"`{name}`", LOSSES[name].text, *back, *last])
+    head = ["Drill", "What happens", "Back after: PostgreSQL", "Redis", "Missing: PostgreSQL", "Redis"]
+    return _table(head, rows, measured)
+
+
+def _runs_of(drills: Collection[str], measured: Mapping[str, Any]) -> dict[str, Any]:
+    return {name: runs for name, runs in measured["runs"].items() if name in drills}
+
+
+def _longest(runs: Sequence[Mapping[str, Any]], engine: str, what: str) -> float:
+    values: list[float] = [each[engine][what] for each in runs]
+    return max(values)
+
+
+def _table(head: Sequence[str], rows: Sequence[Sequence[str]], measured: Mapping[str, Any]) -> str:
+    if not rows:
+        return ""
     times = max(len(runs) for runs in measured["runs"].values())
-    lines += [
-        "",
-        f"The longest of {times} runs each, measured on {measured['date']} with {measured['computer']}.",
-        "",
-    ]
-    return "\n".join(lines)
+    lines = [f"| {' | '.join(row)} |" for row in (head, ["---"] * len(head), *rows)]
+    where = f"The longest of {times} runs each, measured on {measured['date']} with {measured['computer']}."
+    return "\n".join([*lines, "", where, ""])

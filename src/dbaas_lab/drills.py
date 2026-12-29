@@ -1,17 +1,19 @@
-"""Breaks something while customers write, and counts afterwards what is missing."""
+"""Breaks something or loses it while customers write, and counts afterwards what is missing."""
 
 import time
+from collections.abc import Mapping
 
 from dbaas_lab import databases, servers
 from dbaas_lab.faults import FAULTS
+from dbaas_lab.losses import LOSSES
 from dbaas_lab.rebuild import refuse_while_unfinished
 from dbaas_lab.shell import LabError
-from dbaas_lab.verdict import Verdict
+from dbaas_lab.verdict import Restored, Verdict
 
-DRILLS = FAULTS
+DRILLS = FAULTS | LOSSES
 
 
-def drill(name: str) -> dict[str, Verdict]:
+def drill(name: str) -> Mapping[str, Verdict | Restored]:
     """By engine, what it has shown."""
     if servers.running() != list(servers.NAMES):
         raise LabError("a drill needs all three servers: make up")

@@ -37,8 +37,8 @@ class Fault:
             roles.move_primary(engine, database, victim)
         databases.wait_until_whole()
         say("and so are both primaries")
-        run = secrets.token_hex(4)
-        crew = [each for each in writers.everywhere(run) if each.server != victim or self.writers_on_that_server]
+        this_run = secrets.token_hex(4)
+        crew = [each for each in writers.everywhere(this_run) if each.server != victim or self.writers_on_that_server]
         with writers.at_work(crew):
             writers.wait_until_steady(crew, since=time.time())
             say(f"{len(crew)} customers write")
@@ -49,7 +49,8 @@ class Fault:
             writers.wait_until_steady(crew, since=time.time())
             noted = writers.notes(crew)
         return {
-            engine: verdict(noted[engine], databases.contents(engine, name, run)) for engine, name in DATABASES.items()
+            engine: verdict(noted[engine], databases.contents(engine, name, this_run))
+            for engine, name in DATABASES.items()
         }
 
     def _break_and_repair(self, victim: str, crew: Sequence[Writer], say: Callable[[str], None]) -> None:

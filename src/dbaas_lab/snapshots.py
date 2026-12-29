@@ -44,13 +44,15 @@ def prepare() -> None:
     servers.apply({"apiVersion": "v1", "kind": "Secret", "metadata": metadata, "stringData": data})
 
 
-def make() -> None:
-    """One more, now."""
-    before = {each.name for each in found()}
+def make() -> str:
+    """One more, now. Returns its name."""
+    before = found()
     servers.on(servers.running()[0], "k3s", "etcd-snapshot", "save")
+    newest = next(iter(found()), None)
     # K3s says nothing if it could keep it only on its own disk.
-    if not {each.name for each in found()} - before:
+    if newest is None or newest in before:
         raise LabError("the second site has not got a copy of what Kubernetes knows")
+    return newest.name
 
 
 def load(name: str) -> None:

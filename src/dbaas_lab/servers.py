@@ -42,6 +42,14 @@ def on(server: str, *command: str, stdin: str | None = None, timeout_s: float = 
     return run(["docker", "exec", "-i", container(server), *command], stdin=stdin, timeout_s=timeout_s)
 
 
+def with_disks_of(server: str, *command: str) -> str:
+    """The same as `on` for a server that is off."""
+    name = container(server)
+    image = run(["docker", "inspect", "--format={{.Config.Image}}", name]).strip()
+    beside = ("--rm", "--network=none", f"--volumes-from={name}:ro", f"--entrypoint={command[0]}")
+    return run(["docker", "run", *beside, image, *command[1:]])
+
+
 def kubectl(*arguments: str, stdin: str | None = None, timeout_s: float = 60, via: str | None = None) -> str:
     """Asks the Kubernetes on one server; without `via` it is the first that runs."""
     server = via or next(iter(running()), None)

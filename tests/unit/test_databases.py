@@ -1,9 +1,12 @@
 """What counts as the state of a database that a drill has worked with."""
 
 import time
+from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
 
 import pytest
 
+from dbaas.core.archive import Range
 from dbaas_lab import databases, roles, servers
 from dbaas_lab.shell import LabError
 
@@ -32,3 +35,14 @@ def test_a_new_database_that_nobody_has_looked_at_is_not_whole(monkeypatch: pyte
     monkeypatch.setattr(time, "sleep", lambda _: None)
     databases.wait_until_whole()
     assert list(answers) == []
+
+
+def test_a_backup_that_ended_with_the_last_failover_will_not_do(monkeypatch: pytest.MonkeyPatch) -> None:
+    now = datetime.now(UTC)
+    old = Range(now - timedelta(hours=1), now - timedelta(minutes=2))
+    new = Range(now - timedelta(minutes=1), now + timedelta(minutes=1))
+    answers = {"carts": iter([[], [new], [new]]), "orders": iter([[old], [old], [new, old]])}
+    monkeypatch.setattr(databases, "archive_of", lambda name: SimpleNamespace(ranges=next(answers[name])))
+    monkeypatch.setattr(time, "sleep", lambda _: None)
+    databases.wait_for_backups()
+    assert [list(each) for each in answers.values()] == [[], []]

@@ -2,6 +2,7 @@
 
 import asyncio
 from collections.abc import Awaitable, Callable
+from datetime import UTC, datetime
 
 from dbaas.core.archive import Archive, NotRestorableError, parse_archive
 from dbaas.core.model import Engine, parse_database
@@ -53,6 +54,17 @@ def are_whole() -> bool:
     databases = servers.read("databases", _WHERE)["items"]
     phases = {each["metadata"]["name"]: each.get("status", {}).get("phase") for each in databases}
     return all(phases[name] == "Ready" for name in DATABASES.values())
+
+
+def wait_for_backups() -> None:
+    """Until this moment and all that come after it can be restored. A new primary needs a base backup of its own."""
+    begun = datetime.now(UTC)
+
+    def have_arrived() -> bool:
+        ranges = [archive_of(name).ranges for name in DATABASES.values()]
+        return all(each and each[0].last >= begun for each in ranges)
+
+    wait_until(have_arrived, "both can be restored to this moment", 300)
 
 
 def archive_of(database: str) -> Archive:

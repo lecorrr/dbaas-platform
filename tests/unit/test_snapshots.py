@@ -137,9 +137,12 @@ def test_a_copy_is_read_with_keys_that_nobody_else_sees(monkeypatch: pytest.Monk
     assert not [value for value in given.values() if value != "platform" and value in " ".join(command)]
 
 
-def test_a_copy_that_did_not_get_there_is_none(store: FakeStore, monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.mark.parametrize("there", [[], ["etcd/" + name(NOON)]], ids=["none yet", "an old one"])
+def test_a_copy_that_did_not_get_there_is_none(
+    store: FakeStore, monkeypatch: pytest.MonkeyPatch, there: list[str]
+) -> None:
     """K3s keeps it on its own disk then, and says that all is well."""
-    store.pages = (["etcd/" + name(NOON)],)
+    store.pages = (there,)
     monkeypatch.setattr(servers, "running", lambda: ["server2", "server3"])
     monkeypatch.setattr(servers, "on", lambda *_: "Snapshot on-demand-server2-1796126460 saved.")
     with pytest.raises(LabError, match="the second site has not got a copy of what Kubernetes knows"):
@@ -147,8 +150,8 @@ def test_a_copy_that_did_not_get_there_is_none(store: FakeStore, monkeypatch: py
 
     def save(server: str, *command: str) -> str:
         assert (server, *command) == ("server2", "k3s", "etcd-snapshot", "save")
-        store.pages = (["etcd/" + name(NOON), "etcd/on-demand-server2-1796126460.zip"],)
+        store.pages = ([*there, "etcd/on-demand-server2-1796126460.zip"],)
         return ""
 
     monkeypatch.setattr(servers, "on", save)
-    snapshots.make()
+    assert snapshots.make() == "on-demand-server2-1796126460.zip"

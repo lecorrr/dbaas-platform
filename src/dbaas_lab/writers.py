@@ -2,7 +2,7 @@
 
 import json
 import time
-from collections.abc import Iterator, Sequence
+from collections.abc import Callable, Iterator, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from dataclasses import dataclass
@@ -51,17 +51,28 @@ def at_work(crew: Sequence[Writer]) -> Iterator[None]:
 
 
 def _stop() -> None:
+    if not servers.running():
+        # They went with the servers.
+        return
     servers.kubectl("delete", "pod", f"--namespace={SHOP}", "-l=app=writer", "--grace-period=1")
 
 
 def notes(crew: Sequence[Writer]) -> dict[str, list[Note]]:
     """What the writers have noted until now, by engine. Those on a server that is off are left out."""
     running = servers.running()
-    present = [writer for writer in crew if writer.server in running]
+    return _read([writer for writer in crew if writer.server in running], servers.on)
+
+
+def last_notes(crew: Sequence[Writer]) -> dict[str, list[Note]]:
+    """The same after all servers are off, from their disks."""
+    return _read(crew, servers.with_disks_of)
+
+
+def _read(crew: Sequence[Writer], on: Callable[..., str]) -> dict[str, list[Note]]:
     with ThreadPoolExecutor() as pool:
-        logs = list(pool.map(_log, present))
+        logs = list(pool.map(lambda writer: _log(writer, on), crew))
     noted: dict[str, list[Note]] = {engine: [] for engine in DATABASES}
-    for writer, log in zip(present, logs, strict=True):
+    for writer, log in zip(crew, logs, strict=True):
         noted[writer.engine] += parse_log(log)
     return noted
 
@@ -103,13 +114,13 @@ def parse_log(log: str) -> list[Note]:
     return noted
 
 
-def _log(writer: Writer) -> str:
+def _log(writer: Writer, on: Callable[..., str]) -> str:
     """Read on the server itself, because Kubernetes there may be cut off from the others.
 
     There is one file for each start of the program. The first may end with half a line.
     """
     files = f"/var/log/pods/{SHOP}_{writer.pod}_*/program/*.log"
-    return servers.on(writer.server, "sh", "-c", f'for file in {files}; do cat "$file"; echo; done')
+    return on(writer.server, "sh", "-c", f'for file in {files}; do cat "$file"; echo; done')
 
 
 def _pod(writer: Writer) -> dict[str, Any]:
