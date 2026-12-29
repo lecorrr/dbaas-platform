@@ -156,11 +156,12 @@ def test_we_know_all_parts_whose_names_cloudnative_pg_chooses() -> None:
     """The order form refuses names that collide with these. A new version may have more of them."""
     kinds = servers.kubectl("api-resources", "--namespaced", "--verbs=list", "--output=name").split()
     items = servers.read(",".join(kinds), f"--namespace={SHOP}", "--ignore-not-found")["items"]
+    # Not those of a database that is only there for the check of a backup. Its name is longer than any customer's.
     of_postgresql = [
         each
         for each in items
         if any(
-            owner["apiVersion"].startswith("postgresql.cnpg.io/")
+            owner["apiVersion"].startswith("postgresql.cnpg.io/") and owner["name"] == "orders"
             for owner in each["metadata"].get("ownerReferences", [])
         )
     ]
