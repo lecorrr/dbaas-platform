@@ -135,14 +135,17 @@ def parse_pod(manifest: Mapping[str, Any]) -> Pod:
     conditions = {each["type"]: each for each in manifest.get("status", {}).get("conditions", [])}
     # CloudNativePG has more words than these two. "unhealthy" is one, for a primary that has crashed.
     role = labels.get(ROLE_LABEL) or labels.get(POSTGRES_ROLE_LABEL)
-    unscheduled = conditions.get("PodScheduled", {})
+    placed = conditions.get("PodScheduled", {})
+    unscheduled = None
+    if placed.get("status") == "False":
+        # The first sentence says what is missing. The rest is about other ways that the scheduler has tried.
+        reason = placed["message"].partition(". ")[0]
+        unscheduled = Unscheduled(reason, datetime.fromisoformat(placed["lastTransitionTime"]))
     return Pod(
         name=metadata["name"],
         role=Role(role) if role in Role else None,
         ready=conditions.get("Ready", {}).get("status") == "True" and "deletionTimestamp" not in metadata,
-        unscheduled=Unscheduled(unscheduled["message"], datetime.fromisoformat(unscheduled["lastTransitionTime"]))
-        if unscheduled.get("status") == "False"
-        else None,
+        unscheduled=unscheduled,
         resource_version=metadata["resourceVersion"],
     )
 

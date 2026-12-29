@@ -103,12 +103,12 @@ def test_a_pod_without_a_place_says_why_and_since_when() -> None:
     condition = {
         "type": "PodScheduled",
         "status": "False",
-        "message": "0/3 nodes are available",
+        "message": "0/3 nodes are available: 3 Insufficient memory. preemption: 0/3 nodes are available: 3 No victims.",
         "lastTransitionTime": "2026-12-01T12:00:00Z",
     }
     since = datetime(2026, 12, 1, 12, tzinfo=UTC)
     assert parse_pod(pod_manifest(status={"conditions": [condition]})).unscheduled == Unscheduled(
-        "0/3 nodes are available", since
+        "0/3 nodes are available: 3 Insufficient memory", since
     )
     placed = condition | {"status": "True"}
     assert parse_pod(pod_manifest(status={"conditions": [placed]})).unscheduled is None
