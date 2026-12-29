@@ -7,3 +7,17 @@ disable: [traefik, servicelb, metrics-server]
 disable-cloud-controller: true
 disable-helm-controller: true
 etcd-disable-snapshots: true
+
+# When the leading etcd dies, the others elect another one, and until then nothing in Kubernetes can change. K3s allows
+# for slow disks, and that takes 5 to 10 seconds. These are etcd's own defaults, with 1 to 2 seconds.
+etcd-arg: [heartbeat-interval=100, election-timeout=1000]
+
+# How long a dead server stays unnoticed. The defaults add up to more than a minute: 50 seconds without a report, after 15
+# seconds in which the remaining servers elect who watches the reports. A server that is only slow for this long is
+# treated as dead, which costs its databases a failover but no data.
+kube-controller-manager-arg:
+  - node-monitor-period=2s
+  - node-monitor-grace-period=12s
+  - leader-elect-lease-duration=8s
+  - leader-elect-renew-deadline=6s
+  - leader-elect-retry-period=1s
