@@ -43,7 +43,7 @@ default-groups = ["lab", "dev"]
 exclude-newer = "7 days"
 
 [tool.uv.build-backend]
-module-name = ["dbaas", "dbaas_lab"]
+module-name = ["dbaas", "dbaas_archiver", "dbaas_lab"]
 
 [tool.ruff]
 line-length = 120
