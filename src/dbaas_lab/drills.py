@@ -16,7 +16,7 @@ from dbaas.orders import NotReadyError, Order, Orders
 from dbaas_lab import roles, servers, writers
 from dbaas_lab.customer import CONFIRMED
 from dbaas_lab.customers import SHOP, kubeconfig
-from dbaas_lab.shell import LabError, run
+from dbaas_lab.shell import LabError, run, wait_until
 from dbaas_lab.verdict import Note, Verdict, verdict
 from dbaas_lab.writers import DATABASES, Writer
 
@@ -125,7 +125,7 @@ def _wait_until_whole() -> None:
         phases = {each["metadata"]["name"]: each.get("status", {}).get("phase") for each in databases}
         return all(phases[name] == "Ready" for name in DATABASES.values())
 
-    roles.wait_until(whole, "all servers of both databases work", _RECOVERY_S)
+    wait_until(whole, "all servers of both databases work", _RECOVERY_S)
 
 
 def _check_primaries(victim: str) -> None:
@@ -146,7 +146,7 @@ def _wait_until_steady(crew: Sequence[Writer], since: float) -> None:
         noted = writers.notes(crew)
         return all(_is_steady(noted[engine], now) for engine in DATABASES)
 
-    roles.wait_until(steady, "customers write to both databases", _RECOVERY_S)
+    wait_until(steady, "customers write to both databases", _RECOVERY_S)
 
 
 def _is_steady(noted: Sequence[Note], now: float) -> bool:
@@ -163,7 +163,7 @@ def _judge(engine: str, noted: Sequence[Note], this_run: str) -> Verdict:
         found.update(roles.contents(engine, database, this_run))
         return len({frozenset(keys) for keys in found.values()}) == 1
 
-    roles.wait_until(agree, f"all servers of {database} have the same data", 30)
+    wait_until(agree, f"all servers of {database} have the same data", 30)
     return verdict(noted, next(iter(found.values())))
 
 

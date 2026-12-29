@@ -17,9 +17,9 @@ from dbaas.core.customer import DATABASES_PER_CUSTOMER
 from dbaas.core.model import API_VERSION, Engine
 from dbaas.kubernetes import KubernetesError, from_kubeconfig
 from dbaas.orders import Order, Orders
-from dbaas_lab import roles, servers
+from dbaas_lab import servers
 from dbaas_lab.customers import CLINIC, SHOP
-from dbaas_lab.shell import LabError
+from dbaas_lab.shell import LabError, wait_until
 
 pytestmark = pytest.mark.usefixtures("clinic", "clean_up")
 
@@ -82,7 +82,7 @@ def test_an_order_from_the_first_to_the_last_day() -> None:
     with pytest.raises(LabError, match="goes together with all its parts"):
         servers.kubectl("delete", "database", "lab-test-archive", f"--namespace={CLINIC}", "--cascade=background")
     assert "lab-test-archive is deleted" in dbaas("delete", "lab-test-archive")
-    roles.wait_until(lambda: left_of("lab-test-archive") == [], "nothing is left of the database", 30)
+    wait_until(lambda: left_of("lab-test-archive") == [], "nothing is left of the database", 30)
 
 
 def test_the_next_database_of_the_same_name_has_nothing_of_the_last_one() -> None:
@@ -202,4 +202,4 @@ def test_there_is_an_end_to_how_many_one_customer_can_order(clinic: Path) -> Non
 def test_what_somebody_deletes_by_hand_comes_back() -> None:
     policy = ("networkpolicy", "only-this-customer", f"--namespace={CLINIC}")
     servers.kubectl("delete", *policy)
-    roles.wait_until(lambda: bool(servers.read(*policy)), "the platform has restored the policy", 40)
+    wait_until(lambda: bool(servers.read(*policy)), "the platform has restored the policy", 40)

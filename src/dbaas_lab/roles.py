@@ -1,8 +1,6 @@
 """Which server has which role, and how to move one. The provider sees this, and customers do not."""
 
 import json
-import time
-from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from itertools import pairwise
@@ -10,7 +8,7 @@ from itertools import pairwise
 from dbaas.core.model import DATABASE_LABEL, parse_pod
 from dbaas_lab import servers
 from dbaas_lab.customers import SHOP
-from dbaas_lab.shell import LabError
+from dbaas_lab.shell import LabError, wait_until
 
 _NAMESPACE = f"--namespace={SHOP}"
 
@@ -67,20 +65,6 @@ def move_leader_of_cloudnative_pg(server: str) -> None:
     finally:
         servers.kubectl("uncordon", *others)
     _wait_for_cloudnative_pg()
-
-
-def wait_until(done: Callable[[], bool], what: str, timeout_s: float = 90) -> None:
-    deadline = time.monotonic() + timeout_s
-    reason = "no"
-    while time.monotonic() < deadline:
-        try:
-            if done():
-                return
-        except LabError as error:
-            # Kubernetes is not there for a moment, or not all of it. The wait goes on, and says so in the end.
-            reason = str(error)
-        time.sleep(0.5)
-    raise LabError(f"after {timeout_s:.0f} s still not: {what} ({reason})")
 
 
 @dataclass(frozen=True)

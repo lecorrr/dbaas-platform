@@ -1,7 +1,8 @@
-"""Runs other programs. One that fails raises, and the message carries what it said."""
+"""Runs other programs, and waits for what they do. What fails raises, and the message carries what was said."""
 
 import subprocess
-from collections.abc import Sequence
+import time
+from collections.abc import Callable, Sequence
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -38,3 +39,17 @@ def pipe(source: Sequence[str], target: Sequence[str], *, timeout_s: float) -> N
             raise LabError(f"no answer within {timeout_s:.0f} s from: {' '.join(target)}") from error
     if result.returncode != 0 or sender.returncode != 0:
         raise LabError(f"{' '.join(source)} | {' '.join(target)}: {result.stderr.strip()[-1500:]}")
+
+
+def wait_until(done: Callable[[], bool], what: str, timeout_s: float = 90) -> None:
+    deadline = time.monotonic() + timeout_s
+    reason = "no"
+    while time.monotonic() < deadline:
+        try:
+            if done():
+                return
+        except LabError as error:
+            # Kubernetes is not there for a moment, or not all of it. The wait goes on, and says so in the end.
+            reason = str(error)
+        time.sleep(0.5)
+    raise LabError(f"after {timeout_s:.0f} s still not: {what} ({reason})")

@@ -10,8 +10,8 @@ from concurrent.futures import ThreadPoolExecutor
 from importlib.metadata import version
 from pathlib import Path
 
-from dbaas_lab import customers, images, roles, servers
-from dbaas_lab.shell import ROOT, LabError, run
+from dbaas_lab import customers, images, servers
+from dbaas_lab.shell import ROOT, LabError, run, wait_until
 
 # The first one that can hand over an image for one kind of processor only.
 _NEEDS_DOCKER = 28
@@ -88,7 +88,7 @@ def _wait_for_boundaries() -> None:
         return all(servers.on(server, "cat", switch).strip() == "1" for server in servers.NAMES)
 
     remedy = "sudo modprobe br_netfilter"
-    roles.wait_until(shown, f"the kernel shows Kubernetes what passes between two containers; try {remedy}", 60)
+    wait_until(shown, f"the kernel shows Kubernetes what passes between two containers; try {remedy}", 60)
 
 
 def _install_cloudnative_pg() -> None:
