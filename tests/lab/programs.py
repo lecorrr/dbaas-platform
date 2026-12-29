@@ -1,16 +1,23 @@
 import asyncio
+import base64
 import json
 import subprocess
 import sys
+from collections.abc import Mapping
+from dataclasses import dataclass
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from dbaas.core.archive import Archive, parse_archive
-from dbaas.core.model import parse_database
+from dbaas.core.model import SECOND_SITE, parse_database
 from dbaas.kubernetes import from_kubeconfig
 from dbaas.orders import Orders
-from dbaas_lab import customers, servers
+from dbaas_lab import customers, second_site, servers
 from dbaas_lab.customers import SHOP
 from dbaas_lab.shell import LabError
+
+if TYPE_CHECKING:
+    from types_boto3_s3 import S3Client
 
 # In front of the name of every database that the tests order. Others may belong to whoever tries out the lab.
 OURS = "lab-test-"
@@ -43,6 +50,40 @@ def archive_of(database: str) -> Archive:
     """What the second site has of a database of the shop."""
     name = parse_database(servers.read("database", database, f"--namespace={SHOP}")).archive
     return parse_archive(servers.read("archive", name, f"--namespace={SHOP}"))
+
+
+@dataclass(frozen=True)
+class Caller:
+    """Somebody at the second site who has a key to the bucket of the shop, and knows how the shop encrypts."""
+
+    s3: "S3Client"
+    encryption_key: bytes
+
+    def write(self, name: str, content: bytes, notes: Mapping[str, str] | None = None) -> str:
+        """Returns the name of this version."""
+        written = self.s3.put_object(
+            Bucket=SHOP,
+            Key=name,
+            Body=content,
+            Metadata=notes or {},
+            SSECustomerAlgorithm="AES256",
+            SSECustomerKey=self.encryption_key,
+        )
+        return written["VersionId"]
+
+    def read(self, name: str) -> tuple[bytes, Mapping[str, str]]:
+        """The content and the notes of the newest version. A customer sees no other."""
+        found = self.s3.get_object(
+            Bucket=SHOP, Key=name, SSECustomerAlgorithm="AES256", SSECustomerKey=self.encryption_key
+        )
+        return found["Body"].read(), found["Metadata"]
+
+
+def shop_at_second_site() -> Caller:
+    """With the key that the databases of the shop have."""
+    data = servers.read("secret", SECOND_SITE, f"--namespace={SHOP}")["data"]
+    keys = {name: base64.b64decode(value).decode() for name, value in data.items()}
+    return Caller(second_site.connect(keys["id"], keys["secret"]), base64.b64decode(keys["key"]))
 
 
 def run_as(customer: str, program: str, *arguments: str) -> str:
