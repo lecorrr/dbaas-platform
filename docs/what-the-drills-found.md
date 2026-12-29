@@ -162,6 +162,24 @@ every five seconds, and its first try had come too early. So everything was well
 
 The replicas now try every second. *After that: 3 s, sometimes 8.*
 
+## Too much at once
+
+*`much-at-once`, PostgreSQL: a customer had loaded 600 MB in ten seconds. The next failover left the new primary alone,
+and nobody could write any more until somebody would have repaired it by hand.*
+
+A replica may be the primary one day, so it keeps a note for each of the others, up to where they have the log.
+CloudNativePG brings these notes up to date twice a minute, and PostgreSQL throws one away that falls behind by more
+than a quarter of the disk. Otherwise a server that is away for long would fill it. A customer who loads much is faster
+than both. At first nothing happens, because on a replica nobody needs the notes. But when it becomes the primary, it
+turns away every server whose note is gone, and nobody writes a new one. Then it has no second server and confirms
+nothing.
+
+This was in 0.1.0, and all nine drills had passed, because their customers write a few lines at a time.
+
+Now there are no such notes. The primary keeps a quarter of its disk for the log that others may still need, and a
+server that has missed more reads it at the second site. A database that is stuck works again after `make up`. *After
+that: 19 seconds, like every other death of a primary, and 0 of 2,601 confirmed writes lost.*
+
 ## The pause that grew
 
 *`primary-hangs`, PostgreSQL: customers had been writing again for long, and after three minutes the old primary was

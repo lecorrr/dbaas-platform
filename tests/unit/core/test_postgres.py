@@ -61,7 +61,7 @@ def test_the_plan_decides_the_size() -> None:
         "max_wal_size": "256MB",
         "wal_retrieve_retry_interval": "1s",
         "wal_receiver_timeout": "40s",
-        "max_slot_wal_keep_size": "256MB",
+        "wal_keep_size": "256MB",
     }
     medium = cluster(database(engine=Engine.POSTGRESQL, version="18", plan=PLANS["medium"]))["spec"]
     assert medium["storage"] == {"size": "4Gi"}
@@ -77,6 +77,12 @@ def test_checksums_are_on_and_the_customer_gets_a_database_of_their_own() -> Non
 
 def test_a_server_that_has_to_stop_does_not_wait_for_its_clients() -> None:
     assert cluster(ORDERS)["spec"]["smartShutdownTimeout"] == 0
+
+
+def test_the_primary_keeps_nothing_for_a_replica_that_is_away_but_a_quarter_of_the_disk() -> None:
+    spec = cluster(ORDERS)["spec"]
+    assert spec["replicationSlots"] == {"highAvailability": {"enabled": False}}
+    assert spec["postgresql"]["parameters"]["wal_keep_size"] == "256MB"
 
 
 def test_a_primary_that_is_well_keeps_its_lease_when_another_computer_dies() -> None:

@@ -62,6 +62,7 @@ jobs:
       # A drill fails when a single confirmed write is missing afterwards.
       - run: make drill NAME=planned-move
       - run: make drill NAME=primary-dies
+      - run: make drill NAME=much-at-once
       - run: make drill NAME=primary-hangs
       - run: make drill NAME=disk-lost
       - run: make drill NAME=server-dies

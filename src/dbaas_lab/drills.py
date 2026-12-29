@@ -76,12 +76,11 @@ def _drill(name: str) -> dict[str, Verdict]:
         _wait_until_steady(crew, since=time.time())
         say(f"{len(crew)} customers write")
         _check_primaries(victim)
-        broken_at = time.time()
         try:
             this.break_it(victim)
             say("broken")
             if this.heals_itself:
-                _wait_until_steady(crew, since=broken_at)
+                _wait_until_steady(crew, since=time.time())
                 say("customers can write again")
         finally:
             # Also after Ctrl+C. Otherwise a server stays cut off, and nobody remembers why.
@@ -182,6 +181,23 @@ def _kill_primaries(victim: str) -> None:
     servers.on(victim, "kill", "-KILL", *_main_processes(victim))
 
 
+def _load_much(victim: str) -> None:
+    """More within ten seconds than a primary keeps of its log for its replicas."""
+    rows = (
+        "SELECT n, md5(n::text) || md5((n + 1)::text) || md5((n + 2)::text) AS text FROM generate_series(1, 1500000) n"
+    )
+    load = (_UNLOAD, f"CREATE TABLE much AS {rows}", "CREATE INDEX ON much (text)")
+    roles.psql(roles.primary("orders"), *load)
+    _kill_primaries(victim)
+
+
+def _unload(_: str) -> None:
+    wait_until(lambda: roles.psql(roles.primary("orders"), _UNLOAD) == "", "what this drill has loaded is gone")
+
+
+_UNLOAD = "DROP TABLE IF EXISTS much"
+
+
 def _stop_primaries(victim: str) -> None:
     """They are there, their connections are open, and they answer nobody."""
     postgres, redis = _main_processes(victim)
@@ -280,6 +296,11 @@ def _cut_all_power(_: str) -> None:
 DRILLS = {
     "planned-move": Drill("Both primaries move to another server while people work", _switch_over),
     "primary-dies": Drill("The main process of both primaries is killed", _kill_primaries),
+    "much-at-once": Drill(
+        "A customer loads 600 MB into PostgreSQL within seconds, and then both primaries are killed",
+        _load_much,
+        repair_it=_unload,
+    ),
     "primary-hangs": Drill(
         "Both primaries hang: their processes are there and answer nobody", _stop_primaries, repair_it=_wake_primaries
     ),

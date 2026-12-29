@@ -62,6 +62,10 @@ def cluster(database: Database) -> Manifest:
             "readiness": _PROBE,
             "liveness": _PROBE | {"terminationGracePeriodSeconds": 2},
         },
+        # By default the primary keeps its log for each replica until that has it, and replicas do so for each other.
+        # Without a limit an absent replica fills the primary's disk. With one, a customer who loads much at once goes
+        # beyond it, and then nobody can follow the next primary.
+        "replicationSlots": {"highAvailability": {"enabled": False}},
         "env": _KUBERNETES_HERE,
         # The operator asks the primary who follows it. By default the answer may be half a minute old.
         "monitoring": {"metricsQueriesTTL": "5s"},
@@ -182,7 +186,7 @@ def _parameters(database: Database) -> dict[str, str]:
         # again. If the server hangs while its network still accepts connections, it waits there, and when the server
         # wakes up, the old primary has a second server again and confirms what the new one never sees.
         "wal_receiver_timeout": "40s",
-        # The primary keeps the log that an absent replica still needs. Without a limit a server that is gone for a day
-        # would fill the primary's disk.
-        "max_slot_wal_keep_size": f"{disk_mib // 4}MB",
+        # How much of its log the primary keeps for a replica that comes back. One that has missed more reads it at the
+        # second site.
+        "wal_keep_size": f"{disk_mib // 4}MB",
     }
