@@ -36,14 +36,14 @@ def check(monkeypatch: pytest.MonkeyPatch, *, memory_gib: float = 20, disk_gb: f
 
 
 def test_a_computer_that_will_do(monkeypatch: pytest.MonkeyPatch) -> None:
-    check(monkeypatch, memory_gib=4, disk_gb=12)
+    check(monkeypatch, memory_gib=4, disk_gb=16)
 
 
 @pytest.mark.parametrize(
     ("computer", "message"),
     [
         ({"memory_gib": 3.9}, "needs 4 GiB of memory, and 3.9 GiB are free"),
-        ({"disk_gb": 11}, "needs 12 GB on the disk of Docker, and 11 GB are free"),
+        ({"disk_gb": 15}, "needs 16 GB on the disk of Docker, and 15 GB are free"),
         ({"OperatingSystem": "Docker Desktop"}, "neither Docker Desktop nor a rootless one"),
         ({"SecurityOptions": ["name=seccomp,profile=builtin", "name=rootless"]}, "neither Docker Desktop nor"),
         ({"OSType": "windows"}, "needs Docker Engine on Linux"),

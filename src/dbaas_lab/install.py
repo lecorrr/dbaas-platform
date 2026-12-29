@@ -22,7 +22,7 @@ _NEEDS_MEMORY_GIB = 4
 _CNPG_NAMESPACE = "cnpg-system"
 _PLATFORM = ROOT / "deploy" / "platform"
 # The images once for this computer and once for each server, the databases, and some room to grow.
-_NEEDS_DISK_GB = 12
+_NEEDS_DISK_GB = 16
 
 
 @dataclass(frozen=True)
