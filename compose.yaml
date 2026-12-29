@@ -86,6 +86,10 @@ services:
     profiles: [build]
     image: dbaas-platform/operator
     build: {target: operator}
+  archiver:
+    profiles: [build]
+    image: dbaas-platform/archiver
+    build: {target: archiver}
   customer:
     profiles: [build]
     image: dbaas-platform/customer

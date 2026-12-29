@@ -7,7 +7,7 @@ from importlib.metadata import version
 from dbaas_lab import servers
 from dbaas_lab.shell import ROOT, LabError, pipe, run
 
-OWN = ("operator", "customer")
+OWN = ("operator", "archiver", "customer")
 _PINNED = re.compile(r"(?P<image>[^:@\s]+:[^@\s]+)@(?P<digest>sha256:[0-9a-f]{64})")
 # On every image in a server: what Docker calls it here. The name alone does not say whether it is still the same one.
 _ID = "dbaas.internal/id"
@@ -56,7 +56,9 @@ def built(name: str) -> str:
     """The image as it was built last. Its tag ends with its id, so that a changed program is a changed deployment."""
     repository = f"dbaas-platform/{name}"
     image_id = run(["docker", "image", "inspect", "--format", "{{.Id}}", repository]).strip()
-    return f"{repository}:{version('dbaas-platform')}-{image_id.removeprefix('sha256:')[:12]}"
+    tag = image_id.removeprefix("sha256:")[:12]
+    # When the archiver has another name, every Redis starts anew. A new version alone is no reason for that.
+    return f"{repository}:{tag}" if name == "archiver" else f"{repository}:{version('dbaas-platform')}-{tag}"
 
 
 def load(images: list[str]) -> int:
