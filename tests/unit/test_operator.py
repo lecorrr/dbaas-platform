@@ -7,6 +7,7 @@ from unit.fake_kubernetes import FakeKubernetes, KilledError
 
 from dbaas.core.model import DATABASE_LABEL, POSTGRES_ROLE_LABEL, ROLE_LABEL, Manifest
 from dbaas.operator import Operator, pod_scripts
+from dbaas.rounds import Work
 
 NOON = datetime(2026, 12, 1, 12, tzinfo=UTC)
 
@@ -48,7 +49,7 @@ class Platform:
     def round(self, operator: Operator | None = None) -> None:
         async def one_round() -> None:
             async with asyncio.TaskGroup() as tasks:
-                await (operator or self.operator).round(tasks)
+                await (operator or self.operator).round(Work(tasks))
 
         asyncio.run(one_round())
 
@@ -262,7 +263,7 @@ def test_an_operator_that_saw_an_older_state_changes_nothing(carts: Platform) ->
 
         slow._ask_sentinel = answers_after_the_other
         async with asyncio.TaskGroup() as tasks:
-            await slow.round(tasks)
+            await slow.round(Work(tasks))
 
     asyncio.run(one_round())
     assert carts.roles() == ["replica", "replica", "primary"]

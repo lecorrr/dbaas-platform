@@ -162,7 +162,7 @@ can listen on the servers' network can read along.
 | --- | --- |
 | `src/dbaas/core` | Nothing that reads or writes. It turns an order into objects, and what is seen into a state |
 | `src/dbaas/kubernetes.py`, `src/dbaas/sentinel.py`, `src/dbaas/exporter.py` | The core, and the network. One file for each thing outside |
-| `src/dbaas/operator.py` | All of these. It puts them together |
+| `src/dbaas/operator.py` | All of these. It puts them together, and `src/dbaas/rounds.py` keeps it going |
 | `src/dbaas/orders.py`, `src/dbaas/cli.py` | The core and Kubernetes. The customer's side knows nothing of servers |
 | `src/dbaas_lab` | Everything. Nothing of the product uses the lab |
 

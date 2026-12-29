@@ -1,25 +1,22 @@
 """Makes every order true, and keeps it true.
 
-Once a second it looks at all customers, databases and pods, and does whatever is missing. It remembers nothing that it
+In each round it looks at all customers, databases and pods, and does whatever is missing. It remembers nothing that it
 could not find out again, so it can be stopped anywhere, and two of them can work at the same time.
 """
 
 import asyncio
 import logging
 import secrets
-import signal
 from collections import defaultdict
-from collections.abc import Awaitable, Callable, Coroutine, Mapping, Sequence, Set
+from collections.abc import Awaitable, Callable, Mapping, Sequence, Set
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from functools import partial
 from importlib.resources import files
-from pathlib import Path
-from typing import Any
 
 import httpx
 
-from dbaas import exporter, kubernetes, sentinel
+from dbaas import exporter, kubernetes, rounds, sentinel
 from dbaas.core import customer, postgres, redis
 from dbaas.core.model import (
     API_VERSION,
@@ -27,7 +24,6 @@ from dbaas.core.model import (
     DATABASE_LABEL,
     Database,
     Engine,
-    InvalidDatabaseError,
     Manifest,
     Pod,
     Role,
@@ -35,15 +31,13 @@ from dbaas.core.model import (
     parse_pod,
 )
 from dbaas.core.state import judge, majority, role_changes, was_created
-from dbaas.kubernetes import ConflictError, Kubernetes, KubernetesError
+from dbaas.kubernetes import ConflictError, Kubernetes
+from dbaas.rounds import Work
 
 log = logging.getLogger("dbaas.operator")
 
-_ROUND_SECONDS = 1.0
 # How often everything is written again although no order has changed: somebody may have deleted or edited a part.
 _REPAIR_AFTER = timedelta(seconds=30)
-# Kubernetes restarts an operator that has not finished a round for longer than its liveness probe allows.
-_ALIVE = Path("/tmp/alive")  # noqa: S108 (a file system of its own, in a container)
 
 type AskSentinel = Callable[[str, str, str], Awaitable[str | None]]
 type AskPrimary = Callable[[str], Awaitable[set[str] | None]]
@@ -69,23 +63,11 @@ class Operator:
         self._ask_primary = ask_primary
         self._pod_scripts = pod_scripts
         self._now = now
-        # What is being worked on. A database that takes long keeps only itself waiting.
-        self._busy: set[str] = set()
         # When which state of an order was carried out last.
         self._applied: dict[str, tuple[int, datetime]] = {}
         self._redis: dict[str, RedisAccess] = {}
 
-    async def run(self) -> None:
-        async with asyncio.TaskGroup() as tasks:
-            while True:
-                try:
-                    await self.round(tasks)
-                    await asyncio.to_thread(_ALIVE.touch)
-                except KubernetesError as error:
-                    log.warning("cannot see the databases: %s", error)
-                await asyncio.sleep(_ROUND_SECONDS)
-
-    async def round(self, tasks: asyncio.TaskGroup) -> None:
+    async def round(self, work: Work) -> None:
         namespaces, databases, pods, clusters = await asyncio.gather(
             self._api.list("v1", "Namespace", labels=CUSTOMER_LABEL),
             self._api.list(API_VERSION, "Database"),
@@ -99,34 +81,13 @@ class Operator:
         cluster_of = {(each["metadata"]["namespace"], each["metadata"]["name"]): each for each in clusters}
         customers = {each["metadata"]["name"] for each in namespaces if "deletionTimestamp" not in each["metadata"]}
         for name in customers:
-            self._start(tasks, name, self._look_after_customer, name)
+            work.start(name, self._look_after_customer, name)
         for each in databases:
             namespace, name = each["metadata"]["namespace"], each["metadata"]["name"]
             if namespace in customers and "deletionTimestamp" not in each["metadata"]:
                 parts = (pods_of[namespace, name], cluster_of.get((namespace, name), {}))
-                self._start(tasks, f"{namespace}/{name}", self._look_after, each, *parts)
+                work.start(f"{namespace}/{name}", self._look_after, each, *parts)
         self._forget_all_but(customers | {each["metadata"]["uid"] for each in databases})
-
-    def _start[*Ts](
-        self, tasks: asyncio.TaskGroup, what: str, work: Callable[[*Ts], Coroutine[Any, Any, None]], *args: *Ts
-    ) -> None:
-        if what not in self._busy:
-            self._busy.add(what)
-            tasks.create_task(self._finish(what, work(*args)))
-
-    async def _finish(self, what: str, work: Coroutine[Any, Any, None]) -> None:
-        try:
-            await work
-        except ConflictError as error:
-            # Somebody was faster, most likely the other operator. The next round sees what it did.
-            log.info("%s: %s", what, error)
-        except (KubernetesError, InvalidDatabaseError) as error:
-            log.warning("%s: %s", what, error)
-        except Exception:
-            # One database that nobody thought of must not take the failover away from all others.
-            log.exception("%s: a bug", what)
-        finally:
-            self._busy.discard(what)
 
     def _forget_all_but(self, known: Set[str]) -> None:
         self._applied = {what: when for what, when in self._applied.items() if what in known}
@@ -233,18 +194,11 @@ def pod_scripts() -> dict[str, str]:
 async def _serve() -> None:
     async with kubernetes.from_inside() as api, httpx.AsyncClient(timeout=3) as http:
         operator = Operator(api, sentinel.named_primary, partial(exporter.followers, http), pod_scripts())
-        running = asyncio.ensure_future(operator.run())
-        asyncio.get_running_loop().add_signal_handler(signal.SIGTERM, running.cancel)
-        try:
-            await running
-        except asyncio.CancelledError:
-            log.info("stopped")
+        await rounds.repeat(operator.round)
 
 
 def main() -> None:
-    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
-    logging.getLogger("httpx").setLevel(logging.WARNING)
-    log.info("dbaas operator started")
+    rounds.begin_log("operator")
     asyncio.run(_serve())
 
 
