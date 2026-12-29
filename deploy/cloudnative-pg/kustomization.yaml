@@ -1,0 +1,26 @@
+# CloudNativePG as its authors ship it, plus what is changed here. "make up" downloads the file and checks its sum.
+resources: [cnpg-1.30.3.yaml]
+patches:
+  - target: {kind: Deployment, name: cnpg-controller-manager}
+    patch: |-
+      apiVersion: apps/v1
+      kind: Deployment
+      metadata: {name: cnpg-controller-manager}
+      spec:
+        # Shipped with one. If its server dies together with a primary, nobody promotes a replica until Kubernetes has
+        # started another one elsewhere, and by default it waits five minutes with that.
+        replicas: 2
+        template:
+          spec:
+            priorityClassName: system-cluster-critical
+            tolerations:
+              - {key: node.kubernetes.io/unreachable, operator: Exists, effect: NoExecute, tolerationSeconds: 10}
+              - {key: node.kubernetes.io/not-ready, operator: Exists, effect: NoExecute, tolerationSeconds: 10}
+            affinity:
+              podAntiAffinity:
+                requiredDuringSchedulingIgnoredDuringExecution:
+                  - topologyKey: kubernetes.io/hostname
+                    labelSelector: {matchLabels: {app.kubernetes.io/name: cloudnative-pg}}
+            containers:
+              - name: manager
+                imagePullPolicy: IfNotPresent

@@ -60,6 +60,12 @@ services:
       - server3-network:/var/lib/cni
       - server3-logs:/var/log
 
+  # Not a server. "make up" builds this image and loads it into the servers.
+  operator:
+    profiles: [build]
+    image: dbaas-platform/operator
+    build: {target: operator}
+
 networks:
   servers:
     ipam: {config: [{subnet: 10.79.0.0/24}]}

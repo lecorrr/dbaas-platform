@@ -2,9 +2,14 @@ from pathlib import Path
 
 import yaml
 
-from dbaas_lab import servers
+from dbaas.core.model import IMAGES
+from dbaas_lab import images, servers
 
 COMPOSE = Path(__file__).parents[2] / "compose.yaml"
+
+
+def test_every_database_image_is_loaded_into_the_servers() -> None:
+    assert set(IMAGES.values()) <= images.pinned().keys()
 
 
 def test_the_servers_have_the_addresses_that_the_lab_expects() -> None:

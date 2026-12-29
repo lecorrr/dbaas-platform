@@ -1,5 +1,5 @@
 .DEFAULT_GOAL := help
-.PHONY: help lint test mutants check
+.PHONY: help up status stop purge check lint test mutants
 
 # A global PYTHONPATH, such as the one a sourced ROS 2 setup sets, would put its packages and pytest plugins ahead of
 # the virtual environment's.
@@ -10,7 +10,17 @@ RUN := uv run --locked
 SCRIPTS := lab/server.sh src/dbaas/pod/redis.sh src/dbaas/pod/sentinel.sh src/dbaas/pod/ready.sh
 
 help:
-	@echo "check      lint, test, and look whether the tests notice faults that are made on purpose"
+	@echo "up                  build the lab, start it, or bring it up to date"
+	@echo "status              one look at everything"
+	@echo "stop                stop everything, which gives the memory back; the databases stay"
+	@echo "purge               delete everything: servers, databases, images, keys"
+	@echo
+	@echo "check               lint, test, and look whether the tests notice faults that are made on purpose"
+
+up status stop purge:
+	$(RUN) dbaas-lab $@
+
+check: lint test mutants
 
 lint:
 	$(RUN) ruff format --check .
@@ -27,5 +37,3 @@ mutants:
 	$(RUN) mutmut run
 	$(RUN) mutmut export-cicd-stats
 	$(RUN) python tests/mutants.py 0.99
-
-check: lint test mutants
