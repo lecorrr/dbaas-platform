@@ -25,11 +25,11 @@ def cluster(database: Database) -> Manifest:
         # A server that has to stop does not wait for its clients to leave by themselves. A program that keeps its
         # connections open never does, and by default new ones are refused for three minutes meanwhile.
         "smartShutdownTimeout": 0,
-        # Each server watches the cluster over a connection to Kubernetes. When the other end of it dies, a replica
-        # hears that it has been promoted only after it has noticed; by default that takes 45 seconds.
+        # Each server asks the Kubernetes on its own computer. Otherwise the death of another computer could take the
+        # lease away from a primary that is well, because it was just talking to the Kubernetes there.
         "env": [
-            {"name": "HTTP2_READ_IDLE_TIMEOUT_SECONDS", "value": "5"},
-            {"name": "HTTP2_PING_TIMEOUT_SECONDS", "value": "3"},
+            {"name": "KUBERNETES_SERVICE_HOST", "valueFrom": {"fieldRef": {"fieldPath": "status.hostIP"}}},
+            {"name": "KUBERNETES_SERVICE_PORT", "value": "6443"},
         ],
     }
     if database.highly_available:

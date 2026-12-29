@@ -75,8 +75,8 @@ def test_a_server_that_has_to_stop_does_not_wait_for_its_clients() -> None:
     assert cluster(ORDERS)["spec"]["smartShutdownTimeout"] == 0
 
 
-def test_a_server_notices_within_seconds_that_kubernetes_is_gone() -> None:
+def test_a_server_does_not_depend_on_the_kubernetes_of_another_computer() -> None:
     assert cluster(ORDERS)["spec"]["env"] == [
-        {"name": "HTTP2_READ_IDLE_TIMEOUT_SECONDS", "value": "5"},
-        {"name": "HTTP2_PING_TIMEOUT_SECONDS", "value": "3"},
+        {"name": "KUBERNETES_SERVICE_HOST", "valueFrom": {"fieldRef": {"fieldPath": "status.hostIP"}}},
+        {"name": "KUBERNETES_SERVICE_PORT", "value": "6443"},
     ]

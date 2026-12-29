@@ -24,6 +24,11 @@ patches:
             containers:
               - name: manager
                 imagePullPolicy: IfNotPresent
+                env:
+                  # It asks the Kubernetes on its own server. That of another one may be dead, and it would take a while
+                  # to notice.
+                  - {name: KUBERNETES_SERVICE_HOST, valueFrom: {fieldRef: {fieldPath: status.hostIP}}}
+                  - {name: KUBERNETES_SERVICE_PORT, value: "6443"}
   # The other one takes over when the one at work has been silent for 8 seconds instead of 15.
   - target: {kind: Deployment, name: cnpg-controller-manager}
     patch: |-

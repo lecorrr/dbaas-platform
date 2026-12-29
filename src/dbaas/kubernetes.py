@@ -1,6 +1,7 @@
 """The Kubernetes API, as far as the platform needs it."""
 
 import base64
+import os
 import ssl
 from collections.abc import Generator, Iterable, Mapping, Sequence
 from pathlib import Path
@@ -137,7 +138,9 @@ def from_inside() -> Kubernetes:
     """For a program that runs in a pod."""
     authority = ssl.create_default_context(cafile=str(_SERVICE_ACCOUNT / "ca.crt"))
     http = httpx.AsyncClient(auth=_ServiceAccountToken(), verify=authority, timeout=_TIMEOUT)
-    return Kubernetes(http, ["https://kubernetes.default.svc"])
+    return Kubernetes(
+        http, [f"https://{os.environ['KUBERNETES_SERVICE_HOST']}:{os.environ['KUBERNETES_SERVICE_PORT']}"]
+    )
 
 
 def from_kubeconfig(path: Path) -> tuple[Kubernetes, str]:
