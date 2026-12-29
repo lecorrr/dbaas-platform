@@ -40,14 +40,14 @@ def test_every_command_reaches_what_does_it(lab: Callable[..., list[str]]) -> No
     assert lab("rebuild", "etcd-snapshot-server1-1.zip") == ["rebuild etcd-snapshot-server1-1.zip"]
 
 
-@pytest.mark.parametrize("command", ["up", "drill blackout", "measure", "rebuild"])
+@pytest.mark.parametrize("command", ["up", "drill blackout", "measure", "rebuild", "purge"])
 def test_whoever_builds_the_lab_or_breaks_it_does_so_alone(lab: Callable[..., list[str]], command: str) -> None:
     with servers.alone(), pytest.raises(SystemExit, match="is still running"):
         lab(*command.split())
     assert len(lab(*command.split())) == 1
 
 
-@pytest.mark.parametrize("command", ["status", "stop", "purge", "drill"])
+@pytest.mark.parametrize("command", ["status", "stop", "drill"])
 def test_one_can_always_look_and_always_stop(lab: Callable[..., list[str]], command: str) -> None:
     with servers.alone():
         assert len(lab(command)) == 1

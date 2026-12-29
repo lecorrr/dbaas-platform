@@ -42,12 +42,13 @@ def main() -> None:
 
 def _run(arguments: argparse.Namespace) -> None:
     # One can always look, and always stop.
-    free: dict[str, Callable[[], None]] = {"status": status, "stop": servers.stop, "purge": _purge}
+    free: dict[str, Callable[[], None]] = {"status": status, "stop": servers.stop}
     alone: dict[str, Callable[[], None]] = {
         "up": up,
         "drill": lambda: _drill(arguments.name),
         "measure": lambda: measure(arguments.times),
         "rebuild": lambda: rebuild(arguments.copy),
+        "purge": _purge,
     }
     if arguments.command == "drill" and arguments.name is None:
         _list_drills()

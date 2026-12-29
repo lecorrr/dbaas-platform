@@ -140,12 +140,12 @@ def token() -> Path:
 
 @contextmanager
 def alone() -> Iterator[None]:
-    """For whoever breaks the lab or builds it. Two at once would each take for a fault what the other one does."""
+    """For whoever builds the lab, breaks it or deletes it. Two at once would each undo what the other one does."""
     with (state() / "lock").open("w") as lock:
         try:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError as error:
-            raise LabError("make up, make drill, make measure or make rebuild is still running") from error
+            raise LabError("make up, drill, measure, rebuild or purge is still running") from error
         yield
 
 
