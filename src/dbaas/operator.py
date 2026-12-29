@@ -157,9 +157,6 @@ class Operator:
             # Before anything that can fail: a failover does not wait for a repair. But the sentinels of a new database
             # name its primary before that has started, and nobody may write to it earlier than that.
             await self._point_to_primary(database, pods, self._redis[database.uid])
-        if self._is_due(database.uid, database.generation):
-            await self._carry_out(database)
-            self._applied[database.uid] = (database.generation, self._now())
         unfinished = ""
         if database.engine is Engine.POSTGRESQL:
             pods, unfinished = await self._look_into_postgres(pods, cluster)
@@ -167,6 +164,9 @@ class Operator:
         if status != before:
             await self._api.replace_status(manifest | {"status": status})
             log.info("%s/%s: %s, %s", database.customer, database.name, status["phase"], status["message"])
+        if self._is_due(database.uid, database.generation):
+            await self._carry_out(database)
+            self._applied[database.uid] = (database.generation, self._now())
 
     async def _carry_out(self, database: Database) -> None:
         await self._apply(customer.access_to_password(database))

@@ -236,6 +236,14 @@ def test_a_failover_does_not_wait_for_a_repair_that_fails(carts: Platform) -> No
     assert carts.roles() == ["replica", "primary", "replica"]
 
 
+def test_customers_see_what_is_wrong_although_the_repair_fails(carts: Platform) -> None:
+    carts.kubernetes.add_pod("carts-2", ready=False, labels={DATABASE_LABEL: "carts", ROLE_LABEL: "replica"})
+    carts.now += timedelta(minutes=1)
+    carts.kubernetes.broken = {"PATCH statefulsets": 422}
+    carts.round()
+    assert carts.status("carts")["phase"] == "Degraded"
+
+
 def test_an_operator_that_saw_an_older_state_changes_nothing(carts: Platform) -> None:
     """Both operators read the pods. One is slow, and meanwhile the other has moved the address."""
     slow = carts.another_operator()
