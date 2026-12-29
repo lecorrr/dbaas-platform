@@ -82,11 +82,17 @@ filterwarnings = ["error"]
 
 [tool.coverage.run]
 branch = true
-source = ["dbaas"]
+source = ["dbaas", "dbaas_archiver"]
 
 [tool.mutmut]
 source_paths = ["src/"]
-only_mutate = ["src/dbaas/core/*"]
+only_mutate = [
+    "src/dbaas/core/*",
+    "src/dbaas_archiver/aof.py",
+    "src/dbaas_archiver/archiver.py",
+    "src/dbaas_archiver/layout.py",
+    "src/dbaas_archiver/session.py",
+]
 also_copy = ["deploy"]
-pytest_add_cli_args_test_selection = ["tests/unit/core"]
+pytest_add_cli_args_test_selection = ["tests/unit/core", "tests/unit/archiver"]
 mutate_only_covered_lines = true
