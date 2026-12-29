@@ -268,6 +268,16 @@ def test_customers_read_only_from_a_server_that_is_up_to_date(server: Server, in
     assert (server.code == 0) is ready
 
 
+@pytest.mark.parametrize(("named", "ready"), [(FIRST, True), (THIRD, False), (None, True)])
+def test_customers_do_not_read_from_a_primary_that_is_none_any_more(
+    server: Server, named: str | None, *, ready: bool
+) -> None:
+    """It was asleep, or cut off. The sentinel beside it knows better, if it is there."""
+    server.redis, server.sentinels = {"127.0.0.1": PRIMARY}, {"127.0.0.1": named} if named else {}
+    server.run("ready.sh")
+    assert (server.code == 0) is ready
+
+
 def test_a_server_that_is_still_loading_is_not_ready(server: Server) -> None:
     server.run("ready.sh")
     assert server.code != 0

@@ -1,7 +1,11 @@
 """PostgreSQL: CloudNativePG runs it, and this module tells CloudNativePG what to run."""
 
+from collections.abc import Mapping
+from typing import Any
+
 from dbaas.core.model import DATABASE_LABEL, Database, Manifest, part_of
 
+CLUSTER_API_VERSION = "postgresql.cnpg.io/v1"
 _PROBE = {"periodSeconds": 3, "timeoutSeconds": 5, "failureThreshold": 3}
 
 
@@ -53,7 +57,17 @@ def cluster(database: Database) -> Manifest:
             "dataDurability": "required",
             "failoverQuorum": True,
         }
-    return part_of(database, "postgresql.cnpg.io/v1", "Cluster", database.name) | {"spec": spec}
+    return part_of(database, CLUSTER_API_VERSION, "Cluster", database.name) | {"spec": spec}
+
+
+def unfinished(cluster: Mapping[str, Any]) -> str:
+    """What CloudNativePG is still busy with, in its own words, or nothing.
+
+    The pods do not say it. A primary that was cut off is ready when it comes back, and it can take a minute until it
+    hears that it has to follow another one.
+    """
+    phase: str = cluster.get("status", {}).get("phase", "not begun")
+    return "" if phase == "Cluster in healthy state" else phase[0].lower() + phase[1:]
 
 
 def _parameters(database: Database) -> dict[str, str]:

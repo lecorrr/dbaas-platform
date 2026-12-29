@@ -107,9 +107,15 @@ def test_postgresql_is_ready_when_all_its_servers_are(platform: Platform) -> Non
     assert platform.status("orders")["phase"] == "Creating"
     for number, role in enumerate(("primary", "replica", "replica"), 1):
         platform.kubernetes.add_pod(f"orders-{number}", labels={DATABASE_LABEL: "orders", POSTGRES_ROLE_LABEL: role})
+    platform.kubernetes.get("clusters", "orders")["status"] = {"phase": "Cluster in healthy state"}
     platform.round()
     assert platform.status("orders")["phase"] == "Ready"
     assert platform.status("orders")["primary"] == "orders-1"
+    # A primary that was cut off has come back. It is ready, too, and does not know yet that there is another one.
+    platform.kubernetes.get("clusters", "orders")["status"] = {"phase": "Failing over"}
+    platform.round()
+    assert platform.status("orders")["phase"] == "Degraded"
+    assert platform.status("orders")["message"] == "3 of 3 servers ready; failing over"
 
 
 def test_nobody_is_the_primary_of_a_new_redis_before_a_server_has_started(platform: Platform) -> None:

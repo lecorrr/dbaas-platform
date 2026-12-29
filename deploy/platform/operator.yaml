@@ -20,7 +20,7 @@ rules:
   - {apiGroups: [apps], resources: [statefulsets], verbs: [create, patch]}
   - {apiGroups: [networking.k8s.io], resources: [networkpolicies], verbs: [create, patch]}
   - {apiGroups: [policy], resources: [poddisruptionbudgets], verbs: [create, patch]}
-  - {apiGroups: [postgresql.cnpg.io], resources: [clusters], verbs: [create, patch]}
+  - {apiGroups: [postgresql.cnpg.io], resources: [clusters], verbs: [create, list, patch]}
   - {apiGroups: [rbac.authorization.k8s.io], resources: [roles, rolebindings], verbs: [create, patch]}
   - {apiGroups: [""], resources: [secrets], verbs: [create, get]}
   # Kubernetes lets it give customers only what it may do itself. That is these verbs, and to read a Secret.

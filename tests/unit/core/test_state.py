@@ -63,6 +63,14 @@ def test_phases(pods: list[Pod], before: dict[str, str], phase: Phase, message: 
     assert (status["phase"], status["message"]) == (phase, message)
 
 
+@pytest.mark.parametrize(("before", "phase"), [({}, Phase.CREATING), ({"phase": "Ready"}, Phase.DEGRADED)])
+def test_servers_that_are_ready_are_not_enough_while_something_is_going_on(
+    before: dict[str, str], phase: Phase
+) -> None:
+    status = judge(database(), [PRIMARY, *REPLICAS], before, NOON, "failing over")
+    assert (status["phase"], status["message"]) == (phase, "3 of 3 servers ready; failing over")
+
+
 def test_a_single_server_is_enough_for_a_database_that_has_only_one() -> None:
     assert judge(database(highly_available=False), [PRIMARY], {}, NOON)["phase"] == Phase.READY
 

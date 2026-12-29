@@ -1,7 +1,8 @@
+import pytest
 from unit.core.examples import database
 
 from dbaas.core.model import PLANS, Engine
-from dbaas.core.postgres import cluster
+from dbaas.core.postgres import cluster, unfinished
 
 ORDERS = database(name="orders", engine=Engine.POSTGRESQL, version="18")
 
@@ -97,3 +98,20 @@ def test_a_server_that_hangs_is_gone_before_another_one_is_promoted() -> None:
     late = liveness["periodSeconds"]
     ended = late + liveness["failureThreshold"] * liveness["timeoutSeconds"] + liveness["terminationGracePeriodSeconds"]
     assert ended < promoted
+
+
+@pytest.mark.parametrize(
+    ("status", "text"),
+    [
+        ({"phase": "Cluster in healthy state"}, ""),
+        ({"phase": "Failing over"}, "failing over"),
+        ({"phase": "Setting up primary"}, "setting up primary"),
+        ({}, "not begun"),
+    ],
+)
+def test_what_is_going_on_in_a_cluster(status: dict[str, str], text: str) -> None:
+    assert unfinished({"status": status}) == text
+
+
+def test_nothing_has_begun_in_a_cluster_that_nobody_has_seen_yet() -> None:
+    assert unfinished({}) == "not begun"

@@ -5,8 +5,11 @@ set -eu
 . /platform/common.sh
 
 [ "$(ask_here 6379 ping)" = PONG ]
-ask_here 6379 info replication | awk -F: '
-  $1 == "role" && $2 == "master" {ready = 1}
+# A primary that was asleep or cut off does not know yet that there is another one. The sentinel beside it does, if
+# there is one.
+primary=$(ask_here 26379 sentinel get-master-addr-by-name "$database" | head -n 1)
+ask_here 6379 info replication | awk -F: -v chosen="$([ "${primary:-$me}" = "$me" ] && echo 1)" '
+  $1 == "role" && $2 == "master" {ready = chosen}
   $1 == "master_link_status" && $2 == "up" {ready = 1}
   $1 == "master_link_down_since_seconds" && $2 >= 0 && $2 <= 60 {ready = 1}
   END {exit !ready}'

@@ -80,22 +80,25 @@ class Operator:
                 await asyncio.sleep(_ROUND_SECONDS)
 
     async def round(self, tasks: asyncio.TaskGroup) -> None:
-        namespaces, databases, pods = await asyncio.gather(
+        namespaces, databases, pods, clusters = await asyncio.gather(
             self._api.list("v1", "Namespace", labels=CUSTOMER_LABEL),
             self._api.list(API_VERSION, "Database"),
             self._api.list("v1", "Pod", labels=DATABASE_LABEL),
+            self._api.list(postgres.CLUSTER_API_VERSION, "Cluster", labels=DATABASE_LABEL),
         )
         # Nothing is read here that could be wrong with a single database: a mistake in this function stops everything.
         pods_of = defaultdict(list)
         for pod in pods:
             pods_of[pod["metadata"]["namespace"], pod["metadata"]["labels"][DATABASE_LABEL]].append(pod)
+        cluster_of = {(each["metadata"]["namespace"], each["metadata"]["name"]): each for each in clusters}
         customers = {each["metadata"]["name"] for each in namespaces if "deletionTimestamp" not in each["metadata"]}
         for name in customers:
             self._start(tasks, name, self._look_after_customer, name)
         for each in databases:
             namespace, name = each["metadata"]["namespace"], each["metadata"]["name"]
             if namespace in customers and "deletionTimestamp" not in each["metadata"]:
-                self._start(tasks, f"{namespace}/{name}", self._look_after, each, pods_of[namespace, name])
+                parts = (pods_of[namespace, name], cluster_of.get((namespace, name), {}))
+                self._start(tasks, f"{namespace}/{name}", self._look_after, each, *parts)
         self._forget_all_but(customers | {each["metadata"]["uid"] for each in databases})
 
     def _start[*Ts](
@@ -136,7 +139,7 @@ class Operator:
         await self._apply(customer.boundaries(name))
         self._applied[name] = (0, self._now())
 
-    async def _look_after(self, manifest: Manifest, pod_manifests: Sequence[Manifest]) -> None:
+    async def _look_after(self, manifest: Manifest, pod_manifests: Sequence[Manifest], cluster: Manifest) -> None:
         database, before = parse_database(manifest), manifest.get("status", {})
         pods = [parse_pod(pod) for pod in pod_manifests]
         if database.uid in self._redis and (was_created(before) or any(pod.ready for pod in pods)):
@@ -146,7 +149,8 @@ class Operator:
         if self._is_due(database.uid, database.generation):
             await self._carry_out(database)
             self._applied[database.uid] = (database.generation, self._now())
-        status = judge(database, pods, before, self._now())
+        unfinished = postgres.unfinished(cluster) if database.engine is Engine.POSTGRESQL else ""
+        status = judge(database, pods, before, self._now(), unfinished)
         if status != before:
             await self._api.replace_status(manifest | {"status": status})
             log.info("%s/%s: %s, %s", database.customer, database.name, status["phase"], status["message"])

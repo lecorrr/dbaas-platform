@@ -39,12 +39,18 @@ def was_created(status: Mapping[str, Any]) -> bool:
     return status.get("phase") not in (None, Phase.CREATING)
 
 
-def judge(database: Database, pods: Sequence[Pod], before: Mapping[str, Any], now: datetime) -> Manifest:
-    """The new status of a database, from its pods and from the status it had `before`."""
+def judge(
+    database: Database, pods: Sequence[Pod], before: Mapping[str, Any], now: datetime, unfinished: str = ""
+) -> Manifest:
+    """The new status of a database, from its pods, from the status it had `before`, and from what is still going on."""
     ready = [pod for pod in pods if pod.ready and pod.role]
     primary = next((pod.name for pod in ready if pod.role is Role.PRIMARY), None)
     phase = _phase(database, ready=len(ready), has_primary=primary is not None, created=was_created(before))
+    if phase is Phase.READY and unfinished:
+        phase = Phase.DEGRADED if was_created(before) else Phase.CREATING
     message = _message(database, pods, now, ready=len(ready), has_primary=primary is not None)
+    if unfinished:
+        message = f"{message}; {unfinished}"
     status = {
         "observedGeneration": database.generation,
         "phase": phase.value,
