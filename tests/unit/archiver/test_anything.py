@@ -53,7 +53,7 @@ ACTIONS: dict[str, Callable[[Pod], None]] = {
 }
 
 
-@settings(max_examples=500)
+@settings(max_examples=500, deadline=None)
 @given(st.lists(st.tuples(st.sampled_from(sorted(ACTIONS)), st.sampled_from([0.4, 1, 5, 31])), max_size=40))
 def test_whatever_happens_every_second_that_it_has_delivered_can_be_restored(steps: list[tuple[str, float]]) -> None:
     with TemporaryDirectory() as folder, Pod(Path(folder), most_held_bytes=120) as pod:

@@ -129,8 +129,9 @@ class Archiver:
             for each in self._sessions:
                 each.follow(files)
             newest = self._sessions[-1] if self._sessions else None
-            if newest and not newest.has_base:
-                # It is still on its way, and another one would not be there any sooner.
+            if newest and (len(self._sessions) == 2 or not newest.has_base):
+                # Its base or the former log is still on its way. A third session would only add to that, and the log of
+                # the newest one goes on through all bases.
                 return
             if newest is None or newest.base != files.base:
                 self._begin(files, newest)

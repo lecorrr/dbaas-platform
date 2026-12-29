@@ -63,6 +63,27 @@ def test_bases_that_come_faster_than_they_can_be_sent_are_left_out(pod: Pod) -> 
     assert_everything_delivered_can_be_restored(pod)
 
 
+def test_after_a_busy_time_one_session_is_left(new_pod: Callable[..., Pod], monkeypatch: pytest.MonkeyPatch) -> None:
+    """Redis has begun a third log before all of the first one was sent. Each session takes up the disk, and is sent."""
+    monkeypatch.setattr("dbaas_archiver.session.PIECE_BYTES", 400)
+    pod = new_pod(most_held_bytes=10**6)
+    pod.round()
+    pod.round()
+    for _ in range(3):
+        pod.redis.write(300)
+        pod.redis.rewrite()
+        pod.round(seconds=1)
+    for _ in range(40):
+        pod.round()
+    before = len(pod.store.files("log"))
+    pod.redis.write()
+    pod.round()
+    assert len(pod.store.files("log")) == before + 1
+    assert pod.archiver.held_bytes == 0
+    assert pod.archiver.comparable == pod.archiver.delivered[-1].session
+    assert_everything_delivered_can_be_restored(pod)
+
+
 def test_a_rewrite_that_nobody_has_seen_begins_a_new_session(pod: Pod) -> None:
     pod.redis.write()
     pod.round()
