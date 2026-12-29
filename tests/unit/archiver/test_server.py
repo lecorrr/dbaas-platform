@@ -1,0 +1,77 @@
+import socket
+import time
+from collections.abc import Iterator
+from threading import Thread
+
+import pytest
+from redis._parsers.helpers import parse_info
+
+from dbaas_archiver.server import Server, State, state_in
+
+# Of a Redis 8.12.2 with two replicas, as far as anybody reads it here.
+INFO = """\
+# Server
+redis_version:8.12.2
+run_id:7b6cec13b619f4dc9214f10b8286ed38fc148ad0
+# Persistence
+loading:0
+# Replication
+role:master
+connected_slaves:2
+slave0:ip=10.43.106.60,port=6379,state=online,offset=3557652,lag=4,io-thread=0
+slave1:ip=10.43.216.178,port=6379,state=online,offset=3557652,lag=1,io-thread=0
+"""
+RUN = "7b6cec13b619f4dc9214f10b8286ed38fc148ad0"
+
+
+def state(info: str) -> State | None:
+    return state_in(parse_info(info))  # type: ignore[no-untyped-call]  # of redis-py, which reads the answer with it
+
+
+def test_a_primary_says_how_its_best_replica_is() -> None:
+    assert state(INFO) == State(RUN, is_primary=True, lag_seconds=1)
+
+
+def test_a_replica_that_is_still_copying_does_not_count() -> None:
+    assert state(INFO.replace("state=online,offset=3557652,lag=1", "state=send_bulk,offset=0,lag=0")) == State(
+        RUN, is_primary=True, lag_seconds=4
+    )
+
+
+def test_a_primary_may_have_no_replica() -> None:
+    lines = [line for line in INFO.splitlines() if not line.startswith("slave")]
+    alone = "\n".join(lines).replace("connected_slaves:2", "connected_slaves:0")
+    assert state(alone) == State(RUN, is_primary=True, lag_seconds=None)
+
+
+def test_a_replica_says_that_it_is_one() -> None:
+    replica = "run_id:abc\nloading:0\nrole:slave\nmaster_link_status:up\nconnected_slaves:0\n"
+    assert state(replica) == State("abc", is_primary=False, lag_seconds=None)
+
+
+def test_a_redis_that_is_still_reading_its_files_has_no_answer_yet() -> None:
+    assert state(INFO.replace("loading:0", "loading:1")) is None
+
+
+@pytest.fixture
+def deaf_port() -> Iterator[int]:
+    """Whoever connects there is hung up on."""
+    with socket.create_server(("127.0.0.1", 0)) as listener:
+
+        def hang_up() -> None:
+            while True:
+                try:
+                    listener.accept()[0].close()
+                except OSError:
+                    return
+
+        Thread(target=hang_up, daemon=True).start()
+        yield listener.getsockname()[1]
+        listener.shutdown(socket.SHUT_RDWR)
+
+
+def test_a_redis_that_does_not_answer_is_no_error_and_takes_no_time(deaf_port: int) -> None:
+    server, begin = Server("secret", deaf_port), time.monotonic()
+    assert server.look() is None
+    server.rewrite_log()
+    assert time.monotonic() - begin < 0.5
