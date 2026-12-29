@@ -118,6 +118,15 @@ def test_as_long_as_nobody_writes_the_last_mark_is_good_for_the_present() -> Non
     assert one.last == NOON + 89 * SECOND
 
 
+def test_somebody_who_writes_takes_nothing_away_of_what_can_be_restored() -> None:
+    quiet, base_backups = mark(90 * SECOND, silence="743:743:"), [base_backup(0 * MINUTE)]
+    before = extended(EMPTY, base_backups, quiet, log(3 * HOUR, transactions="743:743:"))
+    # Their own mark has not arrived yet.
+    assert extended(before, base_backups, quiet, log(4 * HOUR, transactions="743:744:743")) == before
+    (after,) = extended(before, base_backups, mark(4 * HOUR, 8), log(4 * HOUR + MINUTE, 8)).ranges
+    assert (after.last, after.marked) == (NOON + 4 * HOUR - SECOND, NOON + 4 * HOUR)
+
+
 def test_with_a_new_primary_a_new_range_begins_when_it_has_a_base_backup_of_its_own() -> None:
     old = Range(NOON, NOON + HOUR, 2, NOON + HOUR + SECOND, "0/6000060")
     backups = [base_backup(-1 * MINUTE, 1, timeline=2)]

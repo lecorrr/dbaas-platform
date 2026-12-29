@@ -105,7 +105,7 @@ def extended(archive: Archive, base_backups: Sequence[BaseBackup], mark: Mark, l
     timeline, before_the_mark = timeline_of(mark.file), _second_before(mark.at)
     last = _second_before(log.at) if log.transactions == mark.silence else before_the_mark
     if archive.ranges and archive.ranges[0].timeline == timeline:
-        longer = replace(archive.ranges[0], last=last, marked=mark.at, lsn=mark.lsn)
+        longer = replace(archive.ranges[0], last=max(last, archive.ranges[0].last), marked=mark.at, lsn=mark.lsn)
         return replace(archive, ranges=(longer, *archive.ranges[1:]))
     # The last primary may have taken a part of its log with it. So a new range begins, with the first base backup that
     # was made since.

@@ -172,6 +172,17 @@ def test_what_is_written_can_be_restored_after_a_minute(site: Site) -> None:
     assert site.now - site.range()[1] <= 80 * SECONDS
 
 
+def test_what_could_be_restored_before_somebody_wrote_still_can(site: Site) -> None:
+    site.pass_time(15 * MINUTES)
+    site.pass_time(3 * HOURS, step=1 * MINUTES)
+    before = site.range()[1]
+    site.primary.write()
+    for _ in range(12):
+        site.pass_time(10 * SECONDS)
+        assert site.range()[1] >= before
+        assert "message" not in site.status
+
+
 def test_a_postgresql_that_was_restarted_is_reminded_to_close_its_files(site: Site) -> None:
     """By itself it would think of that after five minutes. If the site is lost meanwhile, so are they."""
     site.pass_time(3 * MINUTES, busy=True)
