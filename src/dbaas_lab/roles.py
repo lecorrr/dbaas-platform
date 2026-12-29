@@ -139,34 +139,49 @@ def _promote_postgresql(database: str, pod: str) -> None:
 
 
 def _promote_redis(database: str, pod: str) -> None:
-    """Sentinel takes the replica with the lowest priority. It asks for the priorities every ten seconds.
+    """Sentinel takes the replica that is preferred, and only without one the replica that has the most.
 
     Nobody writes while the primary changes. Otherwise the old one goes on taking writes until it is told, the third
-    server goes on confirming them until it is told, and then both throw them away.
+    server goes on confirming them until it is told, and then both throw them away. And no server is preferred before it
+    has every write: if the old primary died just then, the preferred one would win against one that has more.
     """
     old = primary(database)
-    _redis_cli(pod, "config", "set", "replica-priority", "1")
-
-    def is_known() -> bool:
-        answer = _redis_cli(old, "-p", "26379", "--raw", "sentinel", "replicas", database).split("\n")
-        return ("slave-priority", "1") in pairwise(answer)
 
     def new_primary() -> list[str]:
-        return _redis_cli(old, "-p", "26379", "--raw", "sentinel", "get-master-addr-by-name", database).split()
+        return _sentinel(old, "get-master-addr-by-name", database).split()
 
-    wait_until(is_known, f"the sentinel of {old} knows that {pod} is to be the primary")
     before = new_primary()
     # It ends by itself, in case something goes wrong here.
-    _redis_cli(old, "client", "pause", "10000", "write")
+    _redis_cli(old, "client", "pause", "20000", "write")
     end = _offset(old)
     wait_until(lambda: _offset(pod) >= end, f"{pod} has everything that {old} has")
-    _redis_cli(old, "-p", "26379", "sentinel", "failover", database)
-    wait_until(lambda: new_primary() != before, f"the sentinels agree on {pod}")
-    # Sentinel does this too, but only after ten seconds. It sends the customers who are still connected away.
-    _redis_cli(old, "replicaof", *new_primary())
-    _redis_cli(old, "client", "unpause")
-    wait_until(lambda: primary(database) == pod, f"{pod} is the primary")
-    _redis_cli(pod, "config", "set", "replica-priority", "100")
+    _redis_cli(pod, "config", "set", "replica-priority", "1")
+    try:
+        _let_sentinel_see(old, database, "1")
+        _sentinel(old, "failover", database)
+        wait_until(lambda: new_primary() != before, f"the sentinels agree on {pod}")
+        # Sentinel does this too, but only after ten seconds. It sends the customers who are still connected away.
+        _redis_cli(old, "replicaof", *new_primary())
+        _redis_cli(old, "client", "unpause")
+    finally:
+        _redis_cli(pod, "config", "set", "replica-priority", "100")
+
+
+def _let_sentinel_see(pod: str, database: str, priority: str) -> None:
+    """The sentinel beside that Redis asks for the priorities every ten seconds, unless it is told to hurry."""
+
+    def has_seen() -> bool:
+        return ("slave-priority", priority) in pairwise(_sentinel(pod, "replicas", database).split("\n"))
+
+    _sentinel(pod, "debug", "info-period", "200")
+    try:
+        wait_until(has_seen, f"the sentinel of {pod} knows which server is preferred")
+    finally:
+        _sentinel(pod, "debug", "info-period", "10000")
+
+
+def _sentinel(pod: str, *command: str) -> str:
+    return _redis_cli(pod, "-p", "26379", "--raw", "sentinel", *command)
 
 
 def _offset(pod: str) -> int:
