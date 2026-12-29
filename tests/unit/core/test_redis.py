@@ -1,3 +1,4 @@
+import re
 from typing import Any
 
 from unit.core.examples import NOON, database, identity
@@ -266,6 +267,22 @@ def test_the_primary_is_the_last_one_that_is_replaced() -> None:
     third = redis.next_to_replace(stateful_set, pods("old", "new", "new", primary=0))
     assert [each and each.name for each in (first, second, third)] == ["carts-1", "carts-2", "carts-0"]
     assert redis.next_to_replace(stateful_set, pods("new", "new", "new", primary=0)) is None
+
+
+def test_servers_that_run_already_are_replaced_when_a_script_or_a_setting_changes() -> None:
+    """Kubernetes compares what describes the pods, and the content of a ConfigMap is no part of that."""
+
+    def digest(plan: str = "small", **scripts: str) -> str:
+        *_, stateful_set = redis.workload(database(plan=PLANS[plan]), ADDRESSES, scripts, "archiver:1")
+        ((name, value),) = stateful_set["spec"]["template"]["metadata"]["annotations"].items()
+        assert name == "dbaas.internal/files"
+        return str(value)
+
+    usual = digest(first="1", second="2")
+    assert re.fullmatch("[0-9a-f]{16}", usual)
+    assert usual == digest(second="2", first="1")
+    assert usual != digest(first="1", second="3")
+    assert usual != digest("medium", first="1", second="2")
 
 
 def test_nobody_is_replaced_before_kubernetes_has_seen_the_new_template() -> None:

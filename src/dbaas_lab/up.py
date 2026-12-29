@@ -1,9 +1,8 @@
 """Builds the lab, or brings an existing one up to date. Can be stopped anywhere and run again."""
 
-from collections.abc import Mapping
-from typing import Any
-
-from dbaas.core.model import DATABASE_LABEL
+from dbaas.core import redis
+from dbaas.core.model import DATABASE_LABEL, Engine, Manifest, parse_database
+from dbaas.operator import pod_scripts
 from dbaas_lab import customers, rebuild, second_site, servers
 from dbaas_lab.install import admit_customers, check_computer, install, step
 from dbaas_lab.shell import wait_until
@@ -20,18 +19,30 @@ def up() -> None:
 
 def _wait_for_databases(archiver_image: str) -> None:
     """If the pods of a Redis have to change, the platform replaces one every half a minute."""
+    scripts = pod_scripts()
 
     def are_up_to_date() -> bool:
-        found = servers.read("statefulsets", "--all-namespaces", f"--selector={DATABASE_LABEL}")["items"]
-        return all(_is_up_to_date(each, archiver_image) for each in found)
+        databases = map(parse_database, servers.read("databases", "--all-namespaces")["items"])
+        of_this_version = {
+            (each.customer, each.name): redis.workload(each, [], scripts, archiver_image)[-1]
+            for each in databases
+            if each.engine is Engine.REDIS
+        }
+        items = servers.read("statefulsets", "--all-namespaces", f"--selector={DATABASE_LABEL}")["items"]
+        found = {(each["metadata"]["namespace"], each["metadata"]["name"]): each for each in items}
+        return all(name in found and _is_up_to_date(found[name], each) for name, each in of_this_version.items())
 
     wait_until(are_up_to_date, "all servers of every Redis are of this version", 300)
 
 
-def _is_up_to_date(stateful_set: Mapping[str, Any], archiver_image: str) -> bool:
-    spec, status = stateful_set["spec"], stateful_set.get("status", {})
+def _is_up_to_date(stateful_set: Manifest, of_this_version: Manifest) -> bool:
+    def runs(manifest: Manifest) -> tuple[Manifest, list[str]]:
+        template = manifest["spec"]["template"]
+        return template["metadata"].get("annotations", {}), [each["image"] for each in template["spec"]["containers"]]
+
+    status = stateful_set.get("status", {})
     return (
-        archiver_image in {each["image"] for each in spec["template"]["spec"]["containers"]}
+        runs(stateful_set) == runs(of_this_version)
         and status.get("observedGeneration") == stateful_set["metadata"]["generation"]
-        and spec["replicas"] == status.get("updatedReplicas") == status.get("readyReplicas")
+        and stateful_set["spec"]["replicas"] == status.get("updatedReplicas") == status.get("readyReplicas")
     )

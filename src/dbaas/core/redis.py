@@ -1,6 +1,8 @@
 """Redis: the platform runs it itself, with a Sentinel beside every Redis."""
 
+import json
 from collections.abc import Mapping, Sequence
+from hashlib import sha256
 
 from dbaas.core.model import (
     DATABASE_LABEL,
@@ -124,14 +126,20 @@ def workload(
     database: Database, addresses: Sequence[str], scripts: Mapping[str, str], archiver_image: str
 ) -> list[Manifest]:
     """The servers themselves. The addresses are those of `server_services`, in the same order."""
-    files = part_of(database, "v1", "ConfigMap", f"{database.name}-files") | {
-        "data": {**scripts, "redis.conf": _settings(database)}
-    }
+    files = {**scripts, "redis.conf": _settings(database)}
     # A drain waits until the replicas have caught up with the last server that left.
     budget = part_of(database, "policy/v1", "PodDisruptionBudget", database.name) | {
         "spec": {"maxUnavailable": 1, "selector": {"matchLabels": {DATABASE_LABEL: database.name}}}
     }
-    return [files, budget, _stateful_set(database, addresses, archiver_image)]
+    stateful_set = _stateful_set(database, addresses, archiver_image)
+    # A server reads its files when it starts. For Kubernetes it is not outdated when only they have changed.
+    digest = sha256(json.dumps(files, sort_keys=True).encode()).hexdigest()[:16]
+    stateful_set["spec"]["template"]["metadata"]["annotations"] = {"dbaas.internal/files": digest}
+    return [
+        part_of(database, "v1", "ConfigMap", f"{database.name}-files") | {"data": files},
+        budget,
+        stateful_set,
+    ]
 
 
 def next_to_replace(stateful_set: Manifest, pods: Sequence[Pod]) -> Pod | None:
