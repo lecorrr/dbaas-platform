@@ -1,0 +1,182 @@
+"""Whether PostgreSQL, with what we tell it, stops at the moment that the customer has asked for."""
+
+from dataclasses import dataclass, field
+from datetime import datetime, timedelta
+
+import pytest
+from hypothesis import given
+from hypothesis import strategies as st
+from unit.core.examples import NOON, archive, database
+
+from dbaas.core.archive import Archive, NotRestorableError, NotYetError, Range, new_archive, parse_archive, status_of
+from dbaas.core.model import Engine, Manifest
+from dbaas.core.postgres_log import BaseBackup, LogState, Mark, extended, silence
+from dbaas.core.postgres_restore import beginning, beginning_of
+
+SECOND = timedelta(seconds=1)
+ORDERS = database(name="orders", engine=Engine.POSTGRESQL, version="18", uid="0a1b2c3d-4e5f")
+EMPTY = archive()
+
+
+def file(number: int, *, timeline: int = 3) -> str:
+    return f"{timeline:08X}{number:016X}"
+
+
+def base_backup(at: timedelta, *, timeline: int = 3) -> BaseBackup:
+    """Complete from this second on."""
+    return BaseBackup("one", NOON + at, first=NOON + at, file=file(7, timeline=timeline), id=f"{at.seconds}")
+
+
+def from_kubernetes(written: Archive) -> Archive:
+    """Its times have lost their fractions there."""
+    manifest = new_archive(ORDERS) | {"status": status_of(written, "")}
+    manifest["metadata"]["uid"] = written.uid
+    return parse_archive(manifest)
+
+
+@dataclass
+class Primary:
+    """The log of a PostgreSQL that arrives at the second site at once, and what somebody makes of it there."""
+
+    now: datetime = NOON
+    lsn: int = 0x3000000
+    transaction: int = 700
+    # When, where in the log, and whether it is a customer's.
+    commits: list[tuple[datetime, int, bool]] = field(default_factory=list)
+    base_backups: list[BaseBackup] = field(default_factory=list)
+    archive: Archive = EMPTY
+    mark: Mark | None = None
+
+    def commit(self, *, of_a_customer: bool = True) -> None:
+        self.lsn += 0x100
+        self.transaction += 1
+        self.commits.append((self.now, self.lsn, of_a_customer))
+
+    def leave_mark(self) -> None:
+        before = f"{self.transaction + 1}:{self.transaction + 1}:"
+        self.commit(of_a_customer=False)
+        self.mark = Mark(self.now, f"0/{self.lsn:X}", file(7), silence(before, self.transaction))
+        self.look()
+
+    def look(self) -> None:
+        if self.mark:
+            state = LogState(self.now, f"{self.transaction + 1}:{self.transaction + 1}:", file(7), file(8))
+            self.archive = extended(self.archive, self.base_backups, self.mark, state)
+
+    def make_base_backup(self) -> None:
+        """Its name says where the log was at the end of it."""
+        first = self.now.replace(microsecond=0) + SECOND
+        self.base_backups.append(BaseBackup(f"at-{self.now}", self.now, first=first, file=file(7), id=f"{self.lsn:X}"))
+
+    def recover(self, moment: datetime) -> list[datetime]:
+        """The customers' commits that PostgreSQL has replayed when it stops."""
+        target = beginning(from_kubernetes(self.archive), self.base_backups, moment)["bootstrap"]["recovery"][
+            "recoveryTarget"
+        ]
+        assert target["targetTLI"] == "3"
+        if "targetLSN" in target:
+            end = int(target["targetLSN"].removeprefix("0/"), 16)
+        else:
+            time = datetime.fromisoformat(target["targetTime"])
+            later = [lsn for at, lsn, _ in self.commits if at > time]
+            assert later, "recovery ended before configured recovery target was reached"
+            end = later[0] - 1
+        assert int(target["backupID"], 16) <= end, "requested recovery stop point is before consistent recovery point"
+        return [at for at, lsn, of_a_customer in self.commits if of_a_customer and lsn <= end]
+
+
+steps = st.lists(
+    st.tuples(st.sampled_from(["commit", "commit", "leave_mark", "look", "make_base_backup"]), st.floats(0.001, 5)),
+    max_size=30,
+)
+
+
+@given(steps)
+def test_a_restore_has_every_commit_until_the_end_of_that_second_and_none_later(
+    steps: list[tuple[str, float]],
+) -> None:
+    primary = Primary()
+    primary.make_base_backup()
+    for step, seconds in [*steps, ("leave_mark", 2.5)]:
+        primary.now += timedelta(seconds=seconds)
+        getattr(primary, step)()
+    (span,) = primary.archive.ranges
+    moment = span.first
+    while moment <= span.last:
+        assert primary.recover(moment) == [
+            at for at, _, of_a_customer in primary.commits if of_a_customer and at < moment + SECOND
+        ]
+        moment += SECOND
+
+
+def test_cloudnative_pg_is_told_where_everything_lies() -> None:
+    span = Range(NOON, NOON + 60 * SECOND, 3, NOON + 50 * SECOND, "0/3000060")
+    found = beginning(archive(ranges=(span,)), [base_backup(0 * SECOND)], NOON + 7 * SECOND)
+    assert found["bootstrap"]["recovery"] == {
+        "source": "origin",
+        "database": "app",
+        "owner": "app",
+        "recoveryTarget": {"backupID": "0", "targetTLI": "3", "targetTime": "2026-12-01 12:00:07.999999+00"},
+    }
+    (origin,) = found["externalClusters"]
+    assert origin["name"] == "origin"
+    assert origin["plugin"]["name"] == "barman-cloud.cloudnative-pg.io"
+    assert origin["plugin"]["parameters"]["serverName"] == "orders-0a1b2c3d"
+
+
+def test_after_the_last_mark_nobody_has_written_so_the_restore_stops_there() -> None:
+    span = Range(NOON, NOON + 60 * SECOND, 3, NOON + 50 * SECOND, "0/3000060")
+    for second, expected in {49: "targetTime", 50: "targetLSN", 60: "targetLSN"}.items():
+        found = beginning(archive(ranges=(span,)), [base_backup(0 * SECOND)], NOON + second * SECOND)
+        assert expected in found["bootstrap"]["recovery"]["recoveryTarget"]
+
+
+def test_a_restore_reads_as_little_of_the_log_as_possible() -> None:
+    old, new = Range(NOON, NOON + 60 * SECOND, 2), Range(NOON + 100 * SECOND, NOON + 190 * SECOND, 3)
+    backups = [base_backup(at * SECOND, timeline=2 if at < 100 else 3) for at in (0, 40, 100, 150)]
+    backups.append(BaseBackup("unfinished", NOON))
+    chosen = {
+        second: beginning(archive(ranges=(new, old)), backups, NOON + second * SECOND)
+        for second in (39, 40, 60, 100, 149, 150, 190)
+    }
+    targets = {second: each["bootstrap"]["recovery"]["recoveryTarget"] for second, each in chosen.items()}
+    assert {second: target["backupID"] for second, target in targets.items()} == {
+        39: "0",
+        40: "40",
+        60: "40",
+        100: "100",
+        149: "100",
+        150: "150",
+        190: "150",
+    }
+    assert {second: target["targetTLI"] for second, target in targets.items()} == {
+        **dict.fromkeys((39, 40, 60), "2"),
+        **dict.fromkeys((100, 149, 150, 190), "3"),
+    }
+
+
+def test_without_a_moment_it_is_everything_that_is_there() -> None:
+    whole = archive(ranges=(Range(NOON, NOON + 60 * SECOND, 3),))
+    assert beginning(whole, [], None)["bootstrap"]["recovery"] == {
+        "source": "origin",
+        "database": "app",
+        "owner": "app",
+    }
+    with pytest.raises(NotYetError, match="nothing of orders-0a1b2c3d can be restored yet"):
+        beginning(EMPTY, [], None)
+
+
+def test_a_moment_that_nobody_can_reach_is_refused() -> None:
+    whole = archive(ranges=(Range(NOON, NOON + 60 * SECOND, 3),))
+    with pytest.raises(NotRestorableError, match="goes back to 2026-12-01T12:00:00Z"):
+        beginning(whole, [base_backup(0 * SECOND)], NOON - SECOND)
+    # It is too old by now, and the archive has not been told yet.
+    with pytest.raises(NotRestorableError, match="the base backup for 2026-12-01T12:00:00Z is gone"):
+        beginning(whole, [], NOON)
+
+
+def test_what_a_database_has_begun_with_stays_as_it_is() -> None:
+    """The archive may be gone long before the database."""
+    recovery: Manifest = {"bootstrap": {"recovery": {"source": "origin"}}, "externalClusters": [{"name": "origin"}]}
+    assert beginning_of({"spec": {"instances": 3, **recovery}}) == recovery
+    assert beginning_of({"spec": {"instances": 3, "bootstrap": {"initdb": {}}}}) == {"bootstrap": {"initdb": {}}}

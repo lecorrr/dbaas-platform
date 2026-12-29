@@ -63,6 +63,8 @@ class BaseBackup:
     first: datetime | None = None
     # The first file of the log that belongs to it.
     file: str = ""
+    # What it is called at the second site.
+    id: str = ""
     # Why it failed, if it did.
     error: str | None = None
 
@@ -77,7 +79,9 @@ def silence(before: str, number: int) -> str:
 
 def last_archived(marks: Sequence[Mark], log: LogState) -> Mark | None:
     """Our newest mark at the second site. What the present primary has sent says nothing about the one before it."""
-    there = [mark for mark in marks if _timeline(mark.file) == _timeline(log.archived) and mark.file <= log.archived]
+    there = [
+        mark for mark in marks if timeline_of(mark.file) == timeline_of(log.archived) and mark.file <= log.archived
+    ]
     return max(there, key=lambda mark: mark.at, default=None)
 
 
@@ -98,14 +102,14 @@ def is_file_overdue(marks: Sequence[Mark], log: LogState) -> bool:
 
 def extended(archive: Archive, base_backups: Sequence[BaseBackup], mark: Mark, log: LogState) -> Archive:
     """What can be restored, now that this mark is at the second site."""
-    timeline, before_the_mark = _timeline(mark.file), _second_before(mark.at)
+    timeline, before_the_mark = timeline_of(mark.file), _second_before(mark.at)
     last = _second_before(log.at) if log.transactions == mark.silence else before_the_mark
     if archive.ranges and archive.ranges[0].timeline == timeline:
         longer = replace(archive.ranges[0], last=last, marked=mark.at, lsn=mark.lsn)
         return replace(archive, ranges=(longer, *archive.ranges[1:]))
     # The last primary may have taken a part of its log with it. So a new range begins, with the first base backup that
     # was made since.
-    beginnings = [each.first for each in base_backups if each.first and _timeline(each.file) == timeline]
+    beginnings = [each.first for each in base_backups if each.first and timeline_of(each.file) == timeline]
     if not beginnings or min(beginnings) > before_the_mark:
         return archive
     return replace(archive, ranges=(Range(min(beginnings), last, timeline, mark.at, mark.lsn), *archive.ranges))
@@ -126,7 +130,7 @@ def is_base_backup_due(base_backups: Sequence[BaseBackup], file: str, primary_si
     latest = _latest(base_backups)
     if latest and not latest.first and now - latest.ordered < (_GIVEN_UP if latest.error is None else _AFTER_A_FAILURE):
         return False
-    useful = _latest([each for each in base_backups if each.first and _timeline(each.file) == _timeline(file)])
+    useful = _latest([each for each in base_backups if each.first and timeline_of(each.file) == timeline_of(file)])
     if useful is None:
         return now - primary_since >= _AFTER_A_FAILOVER
     return now - useful.ordered >= _EVERY or _number(file) - _number(useful.file) >= _FILES
@@ -172,7 +176,8 @@ def parse_base_backup(manifest: Mapping[str, Any]) -> BaseBackup:
     if status.get("phase") != "completed":
         return backup
     # The time is cut off to a second.
-    return replace(backup, first=datetime.fromisoformat(status["stoppedAt"]) + _SECOND, file=status["beginWal"])
+    first = datetime.fromisoformat(status["stoppedAt"]) + _SECOND
+    return replace(backup, first=first, file=status["beginWal"], id=status["backupId"])
 
 
 def _second_before(moment: datetime) -> datetime:
@@ -184,7 +189,7 @@ def _latest(base_backups: Sequence[BaseBackup]) -> BaseBackup | None:
     return max(base_backups, key=lambda each: each.ordered, default=None)
 
 
-def _timeline(file: str) -> int:
+def timeline_of(file: str) -> int:
     return int(file[:8] or "0", 16)
 
 

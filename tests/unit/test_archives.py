@@ -122,7 +122,7 @@ class Site:
 
     def _finish_base_backups(self) -> None:
         for name in self.kubernetes.names("backups"):
-            status = {"phase": "completed", "stoppedAt": f"{self.now:%Y-%m-%dT%H:%M:%SZ}"}
+            status = {"phase": "completed", "stoppedAt": f"{self.now:%Y-%m-%dT%H:%M:%SZ}", "backupId": name}
             backup = self.kubernetes.get("backups", name)
             backup.setdefault("status", status | {"beginWal": self.primary.name(self.primary.file)})
 

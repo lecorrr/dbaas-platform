@@ -44,8 +44,8 @@ def log(at: timedelta, number: int = 7, *, transactions: str = "900:900:") -> Lo
 
 def base_backup(at: timedelta, number: int = 7, *, timeline: int = 3) -> BaseBackup:
     """One that was ordered then, and took a minute."""
-    name = f"ordered-after-{at}"
-    return BaseBackup(name, NOON + at, first=NOON + at + MINUTE, file=file(number, timeline=timeline))
+    name, first = f"ordered-after-{at}", NOON + at + MINUTE
+    return BaseBackup(name, NOON + at, first, file(number, timeline=timeline), id=f"{NOON + at:%Y%m%dT%H%M%S}")
 
 
 def archive(*ranges: Range) -> Archive:
@@ -217,7 +217,8 @@ def in_kubernetes(**status: Any) -> Manifest:
 def test_what_cloudnative_pg_says_about_a_base_backup() -> None:
     assert parse_base_backup(in_kubernetes()) == BaseBackup("one", NOON)
     assert parse_base_backup(in_kubernetes(phase="running")) == BaseBackup("one", NOON)
-    complete = in_kubernetes(phase="completed", stoppedAt="2026-12-01T12:00:41Z", beginWal=file(7))
-    assert parse_base_backup(complete) == BaseBackup("one", NOON, first=NOON + 42 * SECOND, file=file(7))
+    found = {"stoppedAt": "2026-12-01T12:00:41Z", "beginWal": file(7), "backupId": "20261201T120002"}
+    complete = parse_base_backup(in_kubernetes(phase="completed", **found))
+    assert complete == BaseBackup("one", NOON, first=NOON + 42 * SECOND, file=file(7), id="20261201T120002")
     assert parse_base_backup(in_kubernetes(phase="failed", error="no space")).error == "no space"
     assert parse_base_backup(in_kubernetes(phase="failed")).error == "for no reason that is known"
