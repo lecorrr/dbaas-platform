@@ -122,7 +122,10 @@ def test_cloudnative_pg_is_told_where_everything_lies() -> None:
     (origin,) = found["externalClusters"]
     assert origin["name"] == "origin"
     assert origin["plugin"]["name"] == "barman-cloud.cloudnative-pg.io"
-    assert origin["plugin"]["parameters"]["serverName"] == "orders-0a1b2c3d"
+    assert origin["plugin"]["parameters"] == {
+        "barmanObjectName": "second-site-for-restores",
+        "serverName": "orders-0a1b2c3d",
+    }
 
 
 def test_after_the_last_mark_nobody_has_written_so_the_restore_stops_there() -> None:
@@ -130,6 +133,17 @@ def test_after_the_last_mark_nobody_has_written_so_the_restore_stops_there() -> 
     for second, expected in {49: "targetTime", 50: "targetLSN", 60: "targetLSN"}.items():
         found = beginning(archive(ranges=(span,)), [base_backup(0 * SECOND)], NOON + second * SECOND)
         assert expected in found["bootstrap"]["recovery"]["recoveryTarget"]
+
+
+def test_the_last_mark_can_only_be_reached_from_a_base_backup_before_it() -> None:
+    """Behind the newer one there is no mark yet, although it is complete, too."""
+    span = Range(NOON, NOON + 60 * SECOND, 3, NOON + 50 * SECOND, "0/3000060")
+    found = beginning(archive(ranges=(span,)), [base_backup(0 * SECOND), base_backup(55 * SECOND)], span.last)
+    assert found["bootstrap"]["recovery"]["recoveryTarget"] == {
+        "backupID": "0",
+        "targetTLI": "latest",
+        "targetLSN": "0/3000060",
+    }
 
 
 def test_a_restore_reads_as_little_of_the_log_as_possible() -> None:
@@ -238,8 +252,15 @@ def test_the_password_of_a_restored_database_goes_with_it() -> None:
     assert identity(secret) == "v1 Secret shop/check-uid-9-platform"
     (reader,) = created["spec"]["managed"]["roles"]
     assert reader["passwordSecret"] == {"name": secret["metadata"]["name"]}
-    (owner,) = secret["metadata"]["ownerReferences"]
-    assert (owner["kind"], owner["name"], owner["uid"]) == ("Cluster", "check-uid-9", "uid-of-the-cluster")
+    assert secret["metadata"]["ownerReferences"] == [
+        {
+            "apiVersion": "postgresql.cnpg.io/v1",
+            "kind": "Cluster",
+            "name": "check-uid-9",
+            "uid": "uid-of-the-cluster",
+            "blockOwnerDeletion": True,
+        }
+    ]
     # Nobody who looks for the databases of a customer finds any of this.
     assert "labels" not in secret["metadata"]
     assert scratch_database(archive()).address == "check-uid-9-rw.shop.svc"

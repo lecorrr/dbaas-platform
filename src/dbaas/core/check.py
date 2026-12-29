@@ -74,7 +74,7 @@ def _is_unchecked(archive: Archive) -> bool:
 def look_at(pods: Sequence[Manifest], began: datetime, now: datetime) -> None:
     """Raises an error if there is no use in waiting for what runs in them."""
     for each in pods:
-        status, unscheduled = each.get("status", {}), parse_pod(each).unscheduled
+        status, unscheduled = each["status"], parse_pod(each).unscheduled
         if unscheduled and now - unscheduled.since >= _NO_ROOM_AFTER:
             raise PostponedError(unscheduled.reason)
         for condition in status.get("conditions", []):

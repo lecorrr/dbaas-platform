@@ -68,8 +68,14 @@ def test_what_is_made_for_a_check_belongs_to_the_archive_and_has_a_name_that_no_
     # CloudNativePG takes 50 characters, and customers have 40.
     assert 40 < len(metadata["name"]) <= 50
     assert metadata["labels"] == {"dbaas.internal/check": "orders-0a1b2c3d"}
-    (owner,) = metadata["ownerReferences"]
-    assert (owner["kind"], owner["name"]) == ("Archive", "orders-0a1b2c3d")
+    assert metadata["ownerReferences"] == [
+        {
+            "apiVersion": "dbaas.internal/v1alpha1",
+            "kind": "Archive",
+            "name": "orders-0a1b2c3d",
+            "uid": "0a1b2c3d-1111-2222-3333-444455556666",
+        }
+    ]
 
 
 def pod(phase: str = "Running", **status: object) -> Manifest:
@@ -184,5 +190,7 @@ def test_the_customer_hears_when_nobody_checks_any_more() -> None:
     unchecked = archive(comparable=NEW, ranges=(Range(NOON + DAY, NOON + DAY), Range(NOON, NOON + HOUR)))
     assert trouble(unchecked, NOON + 2 * DAY) == ""
     assert trouble(unchecked, NOON + 2 * DAY + MINUTE) == message
-    # There is nothing to be compared yet.
+    # There is nothing to be compared yet, or nothing at all, or nothing any more.
     assert trouble(archive(ranges=(Range(NOON, NOON),)), NOON + 9 * DAY) == ""
+    assert trouble(archive(), NOON) == ""
+    assert trouble(archive(comparable=NEW), NOON) == ""

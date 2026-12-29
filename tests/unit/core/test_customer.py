@@ -81,6 +81,7 @@ def test_what_looks_after_the_backups_gets_its_rights_customer_by_customer() -> 
     (binding,) = (each for each in customer.boundaries("shop") if each["metadata"]["name"] == "dbaas:backups")
     assert binding["subjects"] == [{"kind": "ServiceAccount", "namespace": "dbaas-system", "name": "backups"}]
     given = binding["roleRef"]
+    assert given["apiGroup"] == "rbac.authorization.k8s.io"
     folder = Path(__file__).parents[3] / "deploy" / "platform"
     roles = {
         each["metadata"]["name"]: each["rules"]

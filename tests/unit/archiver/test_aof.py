@@ -38,11 +38,17 @@ def test_the_log_is_in_the_order_of_its_numbers(tmp_path: Path) -> None:
     assert list(find(tmp_path).log) == [6, 7]
 
 
-@pytest.mark.parametrize(("missing", "message"), [("type b", "no base yet"), ("type i", "no log")])
-def test_without_a_base_or_a_log_there_is_nothing_to_send(tmp_path: Path, missing: str, message: str) -> None:
+def test_a_manifest_that_says_something_else_is_not_guessed_at(tmp_path: Path) -> None:
+    (tmp_path / "appendonly.aof.manifest").write_text(MANIFEST.replace("type b", "type b compressed"))
+    with pytest.raises(ValueError, match="argument 2 is shorter"):
+        find(tmp_path)
+
+
+@pytest.mark.parametrize("missing", ["type b", "type i"])
+def test_without_a_base_or_a_log_there_is_nothing_to_send(tmp_path: Path, missing: str) -> None:
     lines = [line for line in MANIFEST.splitlines() if missing not in line]
     (tmp_path / "appendonly.aof.manifest").write_text("\n".join(lines))
-    with pytest.raises(NoFilesError, match=message):
+    with pytest.raises(NoFilesError, match=r"^there is no base yet, or no log$"):
         find(tmp_path)
 
 

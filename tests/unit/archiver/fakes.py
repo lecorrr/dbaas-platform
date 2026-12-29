@@ -8,7 +8,7 @@ from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from functools import partial
 from pathlib import Path
-from typing import Any, BinaryIO
+from typing import Any, BinaryIO, Self
 
 from dbaas_archiver import layout
 from dbaas_archiver.archiver import Archiver, Source
@@ -211,6 +211,14 @@ class Pod:
 
     def close(self) -> None:
         self.archiver.end("its process has ended")
+
+    def __enter__(self) -> Self:
+        return self
+
+    def __exit__(self, *_: object) -> None:
+        """Whatever has happened, no file stays open."""
+        self.close()
+        self.uploads.work()
 
     def round(self, *, seconds: float = 5) -> None:
         """Time passes, one round goes by, and a base that is on its way arrives."""

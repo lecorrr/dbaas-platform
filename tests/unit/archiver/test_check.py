@@ -11,12 +11,11 @@ from dbaas_archiver.fetching import NothingThereError
 @pytest.fixture
 def pod(tmp_path: Path) -> Iterator[Pod]:
     (tmp_path / "primary").mkdir()
-    pod = Pod(tmp_path / "primary")
-    for _ in range(5):
-        pod.redis.write(3)
-        pod.round()
-    yield pod
-    pod.close()
+    with Pod(tmp_path / "primary") as pod:
+        for _ in range(5):
+            pod.redis.write(3)
+            pod.round()
+        yield pod
 
 
 @pytest.fixture

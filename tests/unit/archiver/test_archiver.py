@@ -1,10 +1,9 @@
 from collections.abc import Callable, Iterator
-from contextlib import suppress
+from contextlib import ExitStack, suppress
 from dataclasses import replace
 from datetime import datetime, timedelta
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from typing import Any
 
 import pytest
 from hypothesis import given
@@ -19,16 +18,8 @@ SECOND = timedelta(seconds=1)
 
 @pytest.fixture
 def new_pod(tmp_path: Path) -> Iterator[Callable[..., Pod]]:
-    pods = []
-
-    def new(**settings: Any) -> Pod:
-        pods.append(Pod(tmp_path, **settings))
-        return pods[-1]
-
-    yield new
-    for each in pods:
-        each.close()
-        each.uploads.work()
+    with ExitStack() as pods:
+        yield lambda **settings: pods.enter_context(Pod(tmp_path, **settings))
 
 
 @pytest.fixture
@@ -69,6 +60,14 @@ def test_a_moment_that_may_still_be_on_its_way_to_the_disk_is_not_delivered_yet(
     pod.round()
     pod.round()
     assert pod.archiver.delivered[-1].last == pod.redis.now - 3 * SECOND
+
+
+def test_the_first_second_is_delivered_as_soon_as_a_replica_has_it(pod: Pod) -> None:
+    pod.round()
+    began = pod.redis.now
+    pod.redis.state = replace(pod.redis.state, lag_seconds=4)
+    pod.round()
+    assert [(each.first, each.last) for each in pod.archiver.delivered] == [(began, began)]
 
 
 def test_nothing_is_delivered_before_the_base_is_there(pod: Pod) -> None:
@@ -474,8 +473,7 @@ ACTIONS: dict[str, Callable[[Pod], None]] = {
 
 @given(st.lists(st.tuples(st.sampled_from(sorted(ACTIONS)), st.sampled_from([0.4, 1, 5, 31])), max_size=40))
 def test_whatever_happens_every_second_that_it_has_delivered_can_be_restored(steps: list[tuple[str, float]]) -> None:
-    with TemporaryDirectory() as folder:
-        pod = Pod(Path(folder), most_held_bytes=120)
+    with TemporaryDirectory() as folder, Pod(Path(folder), most_held_bytes=120) as pod:
         delivered: list[Delivered] = []
         for action, seconds in steps:
             ACTIONS[action](pod)
@@ -487,5 +485,3 @@ def test_whatever_happens_every_second_that_it_has_delivered_can_be_restored(ste
             assert pod.store.restored(each.first) == writes_until(pod, each.first)
             assert pod.store.restored(each.last) == writes_until(pod, each.last)
         assert_everything_delivered_can_be_restored(pod)
-        pod.close()
-        pod.uploads.work()

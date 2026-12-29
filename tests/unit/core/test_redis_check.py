@@ -1,6 +1,6 @@
 from typing import Any
 
-from unit.core.examples import archive, database
+from unit.core.examples import archive, database, identity
 
 from dbaas.core import redis, redis_check
 from dbaas.core.model import PLANS, Engine, Manifest
@@ -13,7 +13,12 @@ def scratch() -> Manifest:
     return redis_check.scratch(CARTS, "archiver:1", "the script")
 
 
+def folders_of(container: Manifest) -> dict[str, str]:
+    return {each["name"]: each["mountPath"] for each in container["volumeMounts"]}
+
+
 def test_one_program_fetches_the_files_and_a_redis_reads_them() -> None:
+    assert identity(scratch()) == "v1 Pod shop/check-uid-9"
     spec: Any = scratch()["spec"]
     (fetch,), (compare,) = spec["initContainers"], spec["containers"]
     assert (fetch["image"], fetch["command"]) == ("archiver:1", ["python", "-m", "dbaas_archiver.check"])
@@ -26,8 +31,10 @@ def test_one_program_fetches_the_files_and_a_redis_reads_them() -> None:
     assert compare["image"].startswith("redis:8")
     assert compare["command"] == ["/bin/sh", "-c", "the script"]
     # Only one of them has the key to the second site.
-    assert [each["name"] for each in fetch["volumeMounts"]] == ["data", "second-site"]
-    assert [each["name"] for each in compare["volumeMounts"]] == ["data", "run"]
+    assert folders_of(fetch) == {"data": "/data", "second-site": "/second-site"}
+    assert folders_of(compare) == {"data": "/data", "run": "/run/redis"}
+    # A message about a failure begins with this.
+    assert (fetch["name"], compare["name"]) == ("fetch", "compare")
 
 
 def test_a_check_takes_as_much_as_one_redis_and_room_for_two_copies() -> None:

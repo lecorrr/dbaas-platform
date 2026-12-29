@@ -180,5 +180,5 @@ def test_without_a_moment_somebody_has_to_say_which_one() -> None:
     assert choose([archive()], None, {"orders-0a1b2c3d"}) == archive()
     with pytest.raises(NotRestorableError, match="nothing of orders-0a1b2c3d can be restored yet"):
         choose([archive()], None, set())
-    with pytest.raises(NotRestorableError, match="there is nothing of that name"):
+    with pytest.raises(NotRestorableError, match=r"^there is nothing of that name$"):
         choose([], None, set())

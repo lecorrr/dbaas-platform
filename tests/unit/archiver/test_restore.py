@@ -19,15 +19,14 @@ SECOND = timedelta(seconds=1)
 def pod(tmp_path: Path) -> Iterator[Pod]:
     """One whose log has arrived in many pieces, and which has three bases."""
     (tmp_path / "primary").mkdir()
-    pod = Pod(tmp_path / "primary")
-    for number in range(60):
-        if number in (20, 40):
-            pod.redis.rewrite()
-        # Now and then nobody writes for a while.
-        pod.redis.write(0 if number % 10 > 6 else 2)
-        pod.round()
-    yield pod
-    pod.close()
+    with Pod(tmp_path / "primary") as pod:
+        for number in range(60):
+            if number in (20, 40):
+                pod.redis.rewrite()
+            # Now and then nobody writes for a while.
+            pod.redis.write(0 if number % 10 > 6 else 2)
+            pod.round()
+        yield pod
 
 
 @pytest.fixture

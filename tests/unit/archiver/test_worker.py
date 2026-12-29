@@ -17,10 +17,8 @@ from dbaas_archiver.worker import Worker
 def pod(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Pod]:
     monkeypatch.setattr(worker, "_EVERY_SECONDS", 0)
     monkeypatch.setattr(worker, "_AT_THE_END_SECONDS", 0)
-    pod = Pod(tmp_path)
-    yield pod
-    pod.close()
-    pod.uploads.work()
+    with Pod(tmp_path) as pod:
+        yield pod
 
 
 def told_to_stop() -> Event:
