@@ -3,6 +3,7 @@
 from datetime import UTC, datetime
 
 NOON = datetime(2026, 12, 1, 12, tzinfo=UTC)
+ARCHIVE, SERVER = "carts-0a1b2c3d", "carts-1"
 
 
 def snapshot(created: datetime, writes: int) -> bytes:
