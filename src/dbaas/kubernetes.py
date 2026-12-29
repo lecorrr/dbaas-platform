@@ -5,7 +5,7 @@ import os
 import ssl
 from collections.abc import Generator, Iterable, Mapping, Sequence
 from pathlib import Path
-from typing import Any
+from typing import Any, Self
 
 import httpx
 import yaml
@@ -40,10 +40,18 @@ class ConfigError(Exception):
 
 
 class Kubernetes:
+    """Used with "async with", which closes the connections in the end."""
+
     def __init__(self, http: httpx.AsyncClient, servers: Sequence[str]) -> None:
         self._http = http
         # Any of them will do. The first that answers is asked.
         self._servers = servers
+
+    async def __aenter__(self) -> Self:
+        return self
+
+    async def __aexit__(self, *_: object) -> None:
+        await self._http.aclose()
 
     async def list(self, api_version: str, kind: str, *, labels: str = "", namespace: str = "") -> list[Manifest]:
         """All objects of a kind, in all namespaces unless one is given."""

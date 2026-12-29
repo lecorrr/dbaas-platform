@@ -100,13 +100,14 @@ def order_databases() -> None:
     api, customer = from_kubeconfig(kubeconfig(SHOP))
 
     async def order() -> None:
-        orders = Orders(api, customer)
-        there = {each["metadata"]["name"] for each in await orders.all()}
-        for engine, name in DATABASES.items():
-            if name not in there:
-                await orders.create(Order(name, Engine(engine), version=None, plan="small", highly_available=True))
-        for name in DATABASES.values():
-            await orders.wait_until_ready(name, lambda _: None)
+        async with api:
+            orders = Orders(api, customer)
+            there = {each["metadata"]["name"] for each in await orders.all()}
+            for engine, name in DATABASES.items():
+                if name not in there:
+                    await orders.create(Order(name, Engine(engine), version=None, plan="small", highly_available=True))
+            for name in DATABASES.values():
+                await orders.wait_until_ready(name, lambda _: None)
 
     try:
         asyncio.run(order())

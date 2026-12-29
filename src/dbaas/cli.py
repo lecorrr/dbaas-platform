@@ -84,14 +84,19 @@ def _parser() -> argparse.ArgumentParser:
     return parser
 
 
+async def _carry_out(arguments: argparse.Namespace) -> None:
+    command: Command = arguments.command
+    api, customer = from_kubeconfig(arguments.kubeconfig)
+    async with api:
+        await command(Orders(api, customer), arguments)
+
+
 def main() -> None:
     parser = _parser()
     arguments = parser.parse_args()
     if arguments.kubeconfig is None:
         parser.error("say who you are: --kubeconfig FILE, or KUBECONFIG=FILE in the environment")
-    command: Command = arguments.command
     try:
-        api, namespace = from_kubeconfig(arguments.kubeconfig)
-        asyncio.run(command(Orders(api, namespace), arguments))
+        asyncio.run(_carry_out(arguments))
     except (ConfigError, KubernetesError, NotReadyError) as error:
         sys.exit(f"dbaas: {error}")

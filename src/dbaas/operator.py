@@ -211,13 +211,14 @@ def pod_scripts() -> dict[str, str]:
 
 
 async def _serve() -> None:
-    operator = Operator(kubernetes.from_inside(), sentinel.named_primary, pod_scripts())
-    running = asyncio.ensure_future(operator.run())
-    asyncio.get_running_loop().add_signal_handler(signal.SIGTERM, running.cancel)
-    try:
-        await running
-    except asyncio.CancelledError:
-        log.info("stopped")
+    async with kubernetes.from_inside() as api:
+        operator = Operator(api, sentinel.named_primary, pod_scripts())
+        running = asyncio.ensure_future(operator.run())
+        asyncio.get_running_loop().add_signal_handler(signal.SIGTERM, running.cancel)
+        try:
+            await running
+        except asyncio.CancelledError:
+            log.info("stopped")
 
 
 def main() -> None:
