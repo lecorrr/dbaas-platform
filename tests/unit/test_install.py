@@ -5,6 +5,7 @@ import re
 import shutil
 import time
 import urllib.request
+from collections.abc import Sequence
 from dataclasses import replace
 from importlib.metadata import version
 from pathlib import Path
@@ -13,7 +14,7 @@ from typing import Any
 
 import pytest
 
-from dbaas_lab import install, servers
+from dbaas_lab import images, install, servers
 from dbaas_lab.shell import ROOT, LabError
 
 DOCKER = {
@@ -25,31 +26,55 @@ DOCKER = {
 }
 
 
-def check(monkeypatch: pytest.MonkeyPatch, *, memory_gib: float = 20, disk_gb: float = 100, **docker: Any) -> None:
+def check(
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    memory_gib: float = 20,
+    disk_gb: float = 100,
+    lab: str = "none",
+    new_images: Sequence[str] = (),
+    **docker: Any,
+) -> None:
     meminfo = f"MemTotal:       32000000 kB\nMemAvailable:   {memory_gib * 1024**2:.0f} kB\n"
     monkeypatch.setattr(install, "run", lambda _: json.dumps(DOCKER | docker))
-    monkeypatch.setattr(servers, "running", list)
-    monkeypatch.setattr(servers, "exist", lambda: False)
+    monkeypatch.setattr(servers, "running", lambda: ["server1"] if lab == "running" else [])
+    monkeypatch.setattr(servers, "exist", lambda: lab != "none")
+    monkeypatch.setattr(images, "missing", lambda: new_images)
     monkeypatch.setattr(Path, "read_text", lambda _: meminfo)
     monkeypatch.setattr(shutil, "disk_usage", lambda _: SimpleNamespace(free=disk_gb * 1000**3))
     install.check_computer()
 
 
-def test_a_computer_that_will_do(monkeypatch: pytest.MonkeyPatch) -> None:
-    check(monkeypatch, memory_gib=4, disk_gb=16)
+@pytest.mark.parametrize(
+    "computer",
+    [
+        {"memory_gib": 4, "disk_gb": 16},
+        {"lab": "stopped", "memory_gib": 4, "disk_gb": 0},
+        {"lab": "running", "memory_gib": 0, "disk_gb": 0},
+        {"lab": "running", "memory_gib": 0, "disk_gb": 7, "new_images": ["redis:9"]},
+    ],
+    ids=["nothing is there", "it is off", "it runs", "a new version"],
+)
+def test_a_computer_that_will_do(monkeypatch: pytest.MonkeyPatch, computer: dict[str, Any]) -> None:
+    check(monkeypatch, **computer)
 
 
 @pytest.mark.parametrize(
     ("computer", "message"),
     [
         ({"memory_gib": 3.9}, "needs 4 GiB of memory, and 3.9 GiB are free"),
-        ({"disk_gb": 15}, "needs 16 GB on the disk of Docker, and 15 GB are free"),
+        ({"disk_gb": 15}, "needs 16 GB more on the disk of Docker, and 15 GB are free"),
+        (
+            {"disk_gb": 6, "lab": "running", "new_images": ["redis:9"]},
+            "needs 7 GB more on the disk of Docker, and 6 GB are free",
+        ),
+        ({"memory_gib": 3.9, "lab": "stopped"}, "needs 4 GiB of memory, and 3.9 GiB are free"),
         ({"OperatingSystem": "Docker Desktop"}, "neither Docker Desktop nor a rootless one"),
         ({"SecurityOptions": ["name=seccomp,profile=builtin", "name=rootless"]}, "neither Docker Desktop nor"),
         ({"OSType": "windows"}, "needs Docker Engine on Linux"),
         ({"ServerVersion": "27.5.1"}, "needs Docker Engine 28 or newer, and this is 27.5.1"),
     ],
-    ids=["memory", "disk", "docker desktop", "rootless", "windows", "old docker"],
+    ids=["memory", "disk", "update", "off", "docker desktop", "rootless", "windows", "old docker"],
 )
 def test_a_computer_that_will_not(monkeypatch: pytest.MonkeyPatch, computer: dict[str, Any], message: str) -> None:
     with pytest.raises(LabError, match=message):

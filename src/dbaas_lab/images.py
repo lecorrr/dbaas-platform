@@ -25,10 +25,15 @@ def pinned() -> dict[str, str]:
     return images
 
 
-def download() -> list[str]:
+def missing() -> list[str]:
     """What is not here yet, or is here under this name with another digest."""
-    images = pinned()
     here = run(["docker", "image", "ls", "--digests", "--format", "{{.Repository}}:{{.Tag}}@{{.Digest}}"]).split()
+    return [image for image, digest in pinned().items() if f"{image}@{digest}" not in here]
+
+
+def download() -> list[str]:
+    """What is missing. Returns all that there are then."""
+    images = pinned()
 
     def fetch(image: str) -> None:
         by_digest = f"{image.rpartition(':')[0]}@{images[image]}"
@@ -36,7 +41,7 @@ def download() -> list[str]:
         run(["docker", "tag", by_digest, image])
 
     with ThreadPoolExecutor(max_workers=3) as pool:
-        list(pool.map(fetch, [image for image, digest in images.items() if f"{image}@{digest}" not in here]))
+        list(pool.map(fetch, missing()))
     return list(images)
 
 

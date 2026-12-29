@@ -23,6 +23,8 @@ _CNPG_NAMESPACE = "cnpg-system"
 _PLATFORM = ROOT / "deploy" / "platform"
 # The images once for this computer and once for each server, the databases, and some room to grow.
 _NEEDS_DISK_GB = 16
+# What a new version may bring, the same way. The databases are on this disk, too, and stop when it is full.
+_UPDATE_NEEDS_DISK_GB = 7
 
 
 @dataclass(frozen=True)
@@ -90,15 +92,25 @@ def check_computer() -> None:
         )
     if int(docker["ServerVersion"].partition(".")[0]) < _NEEDS_DOCKER:
         raise LabError(f"the lab needs Docker Engine {_NEEDS_DOCKER} or newer, and this is {docker['ServerVersion']}")
-    if servers.running():
-        return
+    if not servers.running():
+        _check_memory()
+    _check_disk(docker["DockerRootDir"])
+
+
+def _check_memory() -> None:
     memory = dict(line.split(":") for line in Path("/proc/meminfo").read_text().splitlines())
     available_gib = int(memory["MemAvailable"].split()[0]) / 1024**2
     if available_gib < _NEEDS_MEMORY_GIB:
         raise LabError(f"the lab needs {_NEEDS_MEMORY_GIB} GiB of memory, and {available_gib:.1f} GiB are free")
-    free_gb = shutil.disk_usage(docker["DockerRootDir"]).free / 1000**3
-    if not servers.exist() and free_gb < _NEEDS_DISK_GB:
-        raise LabError(f"the lab needs {_NEEDS_DISK_GB} GB on the disk of Docker, and {free_gb:.0f} GB are free")
+
+
+def _check_disk(folder: str) -> None:
+    if servers.exist() and not images.missing():
+        return
+    needed_gb = _UPDATE_NEEDS_DISK_GB if servers.exist() else _NEEDS_DISK_GB
+    free_gb = shutil.disk_usage(folder).free / 1000**3
+    if free_gb < needed_gb:
+        raise LabError(f"the lab needs {needed_gb} GB more on the disk of Docker, and {free_gb:.0f} GB are free")
 
 
 def _run_dns_everywhere() -> None:
