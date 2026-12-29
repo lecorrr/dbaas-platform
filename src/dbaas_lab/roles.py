@@ -30,6 +30,13 @@ def contents(engine: str, database: str, run: str) -> dict[str, set[str]]:
     return {pod: _CONTENTS[engine](pod, run) for pod in servers_of(database)}
 
 
+def psql(pod: str, *commands: str) -> str:
+    """On that server itself, in the customer's database, and with all rights."""
+    options = ("--dbname=app", "--no-align", "--tuples-only", "--quiet", "--set=ON_ERROR_STOP=1")
+    each = [f"--command={command}" for command in commands]
+    return servers.kubectl("exec", pod, _NAMESPACE, "--container=postgres", "--", "psql", *options, *each).strip()
+
+
 def move_primary(engine: str, database: str, server: str) -> None:
     on = {where: pod for pod, where in servers_of(database).items()}
     if primary(database) != on[server]:
@@ -93,9 +100,7 @@ def _cloudnative_pg() -> list[_Pod]:
 
 
 def _postgresql_contents(pod: str, run: str) -> set[str]:
-    query = f"SELECT key FROM writes WHERE run = '{run}'"  # noqa: S608 (hexadecimal digits of our own)
-    command = ("psql", "--dbname=app", "--no-align", "--tuples-only", "--command", query)
-    return set(servers.kubectl("exec", pod, _NAMESPACE, "--container=postgres", "--", *command).split())
+    return set(psql(pod, f"SELECT key FROM writes WHERE run = '{run}'").split())  # noqa: S608 (our own digits)
 
 
 def _redis_contents(pod: str, run: str) -> set[str]:

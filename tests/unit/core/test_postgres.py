@@ -1,8 +1,8 @@
 import pytest
-from unit.core.examples import database, pod
+from unit.core.examples import database, identity, pod
 
 from dbaas.core.model import PLANS, Engine, Role
-from dbaas.core.postgres import cluster, mark_lost, unfinished
+from dbaas.core.postgres import cluster, mark_lost, object_store, platform_secret, unfinished
 
 ORDERS = database(name="orders", engine=Engine.POSTGRESQL, version="18")
 
@@ -53,6 +53,7 @@ def test_the_plan_decides_the_size() -> None:
     }
     assert small["postgresql"]["parameters"] == {
         "max_connections": "50",
+        "reserved_connections": "2",
         "shared_buffers": "64MB",
         "effective_cache_size": "192MB",
         "maintenance_work_mem": "32MB",
@@ -99,6 +100,72 @@ def test_a_server_that_hangs_is_gone_before_another_one_is_promoted() -> None:
     late = liveness["periodSeconds"]
     ended = late + liveness["failureThreshold"] * liveness["timeoutSeconds"] + liveness["terminationGracePeriodSeconds"]
     assert ended < promoted
+
+
+def test_the_log_goes_to_the_customers_own_place_at_the_second_site() -> None:
+    store = object_store("shop")
+    assert identity(store) == "barmancloud.cnpg.io/v1 ObjectStore shop/second-site"
+
+    def key(name: str) -> dict[str, str]:
+        return {"name": "second-site", "key": name}
+
+    assert store["spec"]["configuration"] == {
+        "destinationPath": "s3://shop/",
+        "endpointURL": "https://10.43.0.20:8443",
+        "endpointCA": key("ca.crt"),
+        "s3Credentials": {
+            "accessKeyId": key("id"),
+            "secretAccessKey": key("secret"),
+            "sseCustomerKey": key("key"),
+        },
+        "wal": {
+            "compression": "zstd",
+            "archiveAdditionalCommandArgs": ["--read-timeout=10"],
+            "restoreAdditionalCommandArgs": ["--read-timeout=3"],
+        },
+        "data": {"compression": "zstd", "immediateCheckpoint": True},
+    }
+    assert cluster(ORDERS)["spec"]["plugins"] == [
+        {
+            "name": "barman-cloud.cloudnative-pg.io",
+            "isWALArchiver": True,
+            "parameters": {"barmanObjectName": "second-site", "serverName": "orders-uid-1"},
+        }
+    ]
+
+
+def test_what_stands_beside_a_server_reserves_all_that_it_may_use() -> None:
+    """Otherwise Kubernetes ends the whole server first when a computer runs out of memory."""
+    sidecar = object_store("shop")["spec"]["instanceSidecarConfiguration"]
+    everything = {"cpu": "200m", "memory": "192Mi"}
+    assert sidecar["resources"] == {"requests": everything, "limits": everything}
+
+
+def test_a_second_site_that_is_away_is_asked_once_each_time() -> None:
+    sidecar = object_store("shop")["spec"]["instanceSidecarConfiguration"]
+    assert sidecar["env"] == [*cluster(ORDERS)["spec"]["env"], {"name": "AWS_MAX_ATTEMPTS", "value": "1"}]
+
+
+def test_a_move_waits_twenty_seconds_for_the_log_and_not_an_hour() -> None:
+    assert cluster(ORDERS)["spec"]["switchoverDelay"] == 20
+
+
+def test_the_platform_gets_in_although_customers_hold_all_connections() -> None:
+    spec = cluster(ORDERS)["spec"]
+    (role,) = spec["managed"]["roles"]
+    assert role == {
+        "name": "dbaas_platform",
+        "ensure": "present",
+        "login": True,
+        "connectionLimit": 2,
+        "inRoles": ["pg_monitor", "pg_use_reserved_connections"],
+        "passwordSecret": {"name": "orders-platform"},
+    }
+    assert spec["postgresql"]["parameters"]["reserved_connections"] == str(role["connectionLimit"])
+    secret = platform_secret(ORDERS, "ours")
+    assert identity(secret) == "v1 Secret shop/orders-platform"
+    assert secret["type"] == "kubernetes.io/basic-auth"
+    assert secret["stringData"] == {"username": "dbaas_platform", "password": "ours"}
 
 
 @pytest.mark.parametrize(

@@ -8,8 +8,7 @@ from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
-from dbaas.core.customer import SECOND_SITE
-from dbaas.core.model import CUSTOMER_LABEL
+from dbaas.core.model import CUSTOMER_LABEL, SECOND_SITE
 from dbaas_lab import images, second_site, servers
 from dbaas_lab.shell import LabError, keep
 

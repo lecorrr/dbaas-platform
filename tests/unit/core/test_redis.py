@@ -79,7 +79,7 @@ def test_the_customers_secret_has_all_that_a_program_needs() -> None:
         "port": "6379",
         "uri": "redis://customer:theirs@carts-rw.shop.svc:6379/0",
     }
-    assert platforms["metadata"]["name"] == redis.platform_secret(database()) == "carts-platform"
+    assert platforms["metadata"]["name"] == "carts-platform"
     assert platforms["stringData"] == {"password": "ours"}
     assert "ours" not in str(customers)
     assert (customers["kind"], platforms["kind"]) == ("Secret", "Secret")

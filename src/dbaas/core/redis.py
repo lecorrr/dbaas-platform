@@ -57,11 +57,6 @@ def customer_services(database: Database) -> list[Manifest]:
     ]
 
 
-def platform_secret(database: Database) -> str:
-    """The name of the Secret with the password that only the platform and the servers know."""
-    return f"{database.name}-platform"
-
-
 def password_in(secret: Mapping[str, Any]) -> str:
     return base64.b64decode(secret["data"]["password"]).decode()
 
@@ -79,7 +74,7 @@ def secrets(database: Database, *, customer_password: str, platform_password: st
                 "uri": f"redis://{CUSTOMER_USER}:{customer_password}@{host}:{REDIS_PORT}/0",
             }
         },
-        part_of(database, "v1", "Secret", platform_secret(database)) | {"stringData": {"password": platform_password}},
+        part_of(database, "v1", "Secret", database.platform_secret) | {"stringData": {"password": platform_password}},
     ]
 
 
@@ -228,4 +223,4 @@ def _passwords(database: Database) -> list[Manifest]:
     def file(secret: str, path: str) -> Manifest:
         return {"secret": {"name": secret, "items": [{"key": "password", "path": path}]}}
 
-    return [file(database.secret, CUSTOMER_USER), file(platform_secret(database), PLATFORM_USER)]
+    return [file(database.secret, CUSTOMER_USER), file(database.platform_secret, PLATFORM_USER)]

@@ -17,6 +17,12 @@ ROLE_LABEL = f"{GROUP}/role"
 # CloudNativePG marks its primary with a label of its own.
 POSTGRES_ROLE_LABEL = "cnpg.io/instanceRole"
 
+# The Secret with a customer's key to the place where backups lie. Whoever looks after that place makes it, not the
+# platform, and that is what makes a customer, together with the namespace.
+SECOND_SITE = "second-site"
+# deploy/platform/second-site.yaml says the same. An address, because a name needs a server for names.
+SECOND_SITE_URL = "https://10.43.0.20:8443"
+
 
 class InvalidDatabaseError(Exception):
     """An order that this version of the platform cannot carry out."""
@@ -83,6 +89,19 @@ class Database:
     def secret(self) -> str:
         """The name of the Secret with the customer's user and password."""
         return f"{self.name}-app"
+
+    @property
+    def platform_secret(self) -> str:
+        """The name of the Secret with the password that only the platform and the servers know."""
+        return f"{self.name}-platform"
+
+    @property
+    def archive(self) -> str:
+        """The folder at the second site with everything that this database is restored from.
+
+        The next database of the same name gets another one.
+        """
+        return f"{self.name}-{self.uid[:8]}"
 
 
 def parse_database(manifest: Mapping[str, Any]) -> Database:

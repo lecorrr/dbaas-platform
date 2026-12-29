@@ -4,9 +4,26 @@ from collections.abc import Mapping, Sequence, Set
 from dataclasses import replace
 from typing import Any
 
-from dbaas.core.model import DATABASE_LABEL, Database, Manifest, Pod, Role, part_of
+from dbaas.core.model import (
+    DATABASE_LABEL,
+    SECOND_SITE,
+    SECOND_SITE_URL,
+    Database,
+    Manifest,
+    Pod,
+    Role,
+    part_of,
+)
 
 CLUSTER_API_VERSION = "postgresql.cnpg.io/v1"
+PLATFORM_USER = "dbaas_platform"
+_BACKUP_PLUGIN = "barman-cloud.cloudnative-pg.io"
+# Each program asks the Kubernetes on its own computer. Otherwise the death of another computer could take the lease
+# away from a primary that is well, because it was just talking to the Kubernetes there.
+_KUBERNETES_HERE = [
+    {"name": "KUBERNETES_SERVICE_HOST", "valueFrom": {"fieldRef": {"fieldPath": "status.hostIP"}}},
+    {"name": "KUBERNETES_SERVICE_PORT", "value": "6443"},
+]
 _PROBE = {"periodSeconds": 3, "timeoutSeconds": 5, "failureThreshold": 3}
 
 
@@ -32,6 +49,9 @@ def cluster(database: Database) -> Manifest:
         # A server that has to stop does not wait for its clients to leave by themselves. A program that keeps its
         # connections open never does, and by default new ones are refused for three minutes meanwhile.
         "smartShutdownTimeout": 0,
+        # And it does not wait longer for the second site to take the rest of its log, instead of an hour. The replicas
+        # have everything that was confirmed.
+        "switchoverDelay": 20,
         # A replica may begin when the primary has not renewed its lease for this long, instead of 15 seconds. That is
         # also how long Kubernetes has for ending a primary that hangs, before there is another one.
         "primaryLease": {"leaseDurationSeconds": 8, "renewDeadlineSeconds": 6, "retryPeriodSeconds": 1},
@@ -42,14 +62,17 @@ def cluster(database: Database) -> Manifest:
             "readiness": _PROBE,
             "liveness": _PROBE | {"terminationGracePeriodSeconds": 2},
         },
-        # Each server asks the Kubernetes on its own computer. Otherwise the death of another computer could take the
-        # lease away from a primary that is well, because it was just talking to the Kubernetes there.
-        "env": [
-            {"name": "KUBERNETES_SERVICE_HOST", "valueFrom": {"fieldRef": {"fieldPath": "status.hostIP"}}},
-            {"name": "KUBERNETES_SERVICE_PORT", "value": "6443"},
-        ],
+        "env": _KUBERNETES_HERE,
         # The operator asks the primary who follows it. By default the answer may be half a minute old.
         "monitoring": {"metricsQueriesTTL": "5s"},
+        "plugins": [
+            {
+                "name": _BACKUP_PLUGIN,
+                "isWALArchiver": True,
+                "parameters": {"barmanObjectName": SECOND_SITE, "serverName": database.archive},
+            }
+        ],
+        "managed": {"roles": [_platform_role(database)]},
     }
     if database.highly_available:
         # "required": without a second server the primary stops confirming writes, and nothing confirmed is ever on one
@@ -61,6 +84,64 @@ def cluster(database: Database) -> Manifest:
             "failoverQuorum": True,
         }
     return part_of(database, CLUSTER_API_VERSION, "Cluster", database.name) | {"spec": spec}
+
+
+def object_store(customer: str) -> Manifest:
+    """How the servers of this customer reach the second site, with this customer's key."""
+
+    def key(name: str) -> Manifest:
+        return {"name": SECOND_SITE, "key": name}
+
+    resources = {"cpu": "200m", "memory": "192Mi"}
+    return {
+        "apiVersion": "barmancloud.cnpg.io/v1",
+        "kind": "ObjectStore",
+        "metadata": {"namespace": customer, "name": SECOND_SITE},
+        "spec": {
+            "configuration": {
+                "destinationPath": f"s3://{customer}/",
+                "endpointURL": SECOND_SITE_URL,
+                "endpointCA": key("ca.crt"),
+                "s3Credentials": {
+                    "accessKeyId": key("id"),
+                    "secretAccessKey": key("secret"),
+                    # The store encrypts with it whatever it gets, and forgets it again.
+                    "sseCustomerKey": key("key"),
+                },
+                "wal": {
+                    "compression": "zstd",
+                    "archiveAdditionalCommandArgs": ["--read-timeout=10"],
+                    "restoreAdditionalCommandArgs": ["--read-timeout=3"],
+                },
+                # Otherwise a backup waits for the next checkpoint, which takes up to five minutes.
+                "data": {"compression": "zstd", "immediateCheckpoint": True},
+            },
+            "instanceSidecarConfiguration": {
+                "env": [*_KUBERNETES_HERE, {"name": "AWS_MAX_ATTEMPTS", "value": "1"}],
+                "resources": {"requests": resources, "limits": resources},
+            },
+        },
+    }
+
+
+def platform_secret(database: Database, password: str) -> Manifest:
+    return part_of(database, "v1", "Secret", database.platform_secret) | {
+        "type": "kubernetes.io/basic-auth",
+        "stringData": {"username": PLATFORM_USER, "password": password},
+    }
+
+
+def _platform_role(database: Database) -> Manifest:
+    """With it the platform asks a database about its log. It can read no table of a customer."""
+    return {
+        "name": PLATFORM_USER,
+        "ensure": "present",
+        "login": True,
+        "connectionLimit": 2,
+        # The second one lets it in when customers have taken all other connections.
+        "inRoles": ["pg_monitor", "pg_use_reserved_connections"],
+        "passwordSecret": {"name": database.platform_secret},
+    }
 
 
 def unfinished(cluster: Mapping[str, Any]) -> str:
@@ -86,6 +167,8 @@ def _parameters(database: Database) -> dict[str, str]:
     memory_mib, disk_mib = database.plan.memory_mib, database.plan.disk_gib * 1024
     return {
         "max_connections": "50",
+        # For the platform, beside the three that PostgreSQL keeps for itself.
+        "reserved_connections": "2",
         "shared_buffers": f"{memory_mib // 4}MB",
         "effective_cache_size": f"{memory_mib * 3 // 4}MB",
         "maintenance_work_mem": f"{memory_mib // 8}MB",

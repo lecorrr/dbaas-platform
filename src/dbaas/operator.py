@@ -103,7 +103,7 @@ class Operator:
         if not self._is_due(name, 0):
             return
         await self._api.merge("v1", "Namespace", "", name, {"metadata": {"labels": customer.NAMESPACE_LABELS}})
-        await self._apply(customer.boundaries(name))
+        await self._apply([*customer.boundaries(name), postgres.object_store(name)])
         quota = await self._api.apply(customer.quota(name))
         if customer.is_too_early(quota):
             # The next round makes a new one.
@@ -132,13 +132,14 @@ class Operator:
     async def _carry_out(self, database: Database, *, is_new: bool) -> None:
         await self._apply(customer.access_to_password(database))
         if database.engine is Engine.POSTGRESQL:
+            await self._create_once([postgres.platform_secret(database, secrets.token_hex(24))])
             await self._apply([postgres.cluster(database)])
             return
         if is_new:
             # And never later. The servers of a database that works would not know another password.
             theirs, ours = secrets.token_hex(24), secrets.token_hex(24)
             await self._create_once(redis.secrets(database, customer_password=theirs, platform_password=ours))
-        platform_secret = await self._api.get("v1", "Secret", database.customer, redis.platform_secret(database))
+        platform_secret = await self._api.get("v1", "Secret", database.customer, database.platform_secret)
         services = await self._apply(redis.server_services(database))
         addresses = [service["spec"]["clusterIP"] for service in services]
         self._redis[database.uid] = RedisAccess(addresses, redis.password_in(platform_secret))

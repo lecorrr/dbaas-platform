@@ -53,6 +53,11 @@ def test_a_customer_finds_address_and_password_by_the_name_of_the_database() -> 
     assert database().secret == "carts-app"
 
 
+def test_a_database_that_is_ordered_again_has_an_archive_of_its_own() -> None:
+    first, second = (database(uid=f"{begin}-91f5-4c0e-9d3c-5a4f1c0e7b11") for begin in ("0b9f6c1e", "7d2e4a90"))
+    assert (first.archive, second.archive) == ("carts-0b9f6c1e", "carts-7d2e4a90")
+
+
 def test_every_database_runs_an_image_with_an_exact_version() -> None:
     assert database().image == "redis:8.12.2-alpine"
     for (_, version), image in IMAGES.items():

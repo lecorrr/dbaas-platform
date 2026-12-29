@@ -4,7 +4,7 @@ from pathlib import Path
 import pytest
 import yaml
 
-from dbaas.core.model import IMAGES
+from dbaas.core.model import IMAGES, SECOND_SITE_URL
 from dbaas_lab import images, second_site, servers
 from dbaas_lab.shell import ROOT
 
@@ -26,6 +26,7 @@ def test_the_servers_have_the_addresses_that_the_lab_expects() -> None:
 def test_the_way_to_the_second_site_leads_there() -> None:
     service, endpoints = yaml.safe_load_all((ROOT / "deploy" / "platform" / "second-site.yaml").read_text())
     assert service["spec"]["clusterIP"] == second_site.DOOR
+    assert f"https://{second_site.DOOR}:{second_site.PORT}" == SECOND_SITE_URL
     assert service["spec"]["ports"] == endpoints["ports"] == [{"name": "s3", "port": second_site.PORT}]
     assert [each["addresses"] for each in endpoints["endpoints"]] == [[second_site.ADDRESS]]
 

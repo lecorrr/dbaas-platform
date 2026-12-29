@@ -10,7 +10,7 @@ from typing import TYPE_CHECKING
 import pytest
 from botocore.exceptions import ClientError
 
-from dbaas.core.customer import SECOND_SITE
+from dbaas.core.model import SECOND_SITE
 from dbaas_lab import second_site, servers
 from dbaas_lab.customers import CLINIC, SHOP
 
