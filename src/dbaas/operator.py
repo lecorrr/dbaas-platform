@@ -12,11 +12,14 @@ from collections import defaultdict
 from collections.abc import Awaitable, Callable, Coroutine, Mapping, Sequence, Set
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
+from functools import partial
 from importlib.resources import files
 from pathlib import Path
 from typing import Any
 
-from dbaas import kubernetes, sentinel
+import httpx
+
+from dbaas import exporter, kubernetes, sentinel
 from dbaas.core import customer, postgres, redis
 from dbaas.core.model import (
     API_VERSION,
@@ -43,6 +46,7 @@ _REPAIR_AFTER = timedelta(seconds=30)
 _ALIVE = Path("/tmp/alive")  # noqa: S108 (a file system of its own, in a container)
 
 type AskSentinel = Callable[[str, str, str], Awaitable[str | None]]
+type AskPrimary = Callable[[str], Awaitable[set[str] | None]]
 
 
 @dataclass(frozen=True)
@@ -56,11 +60,13 @@ class Operator:
         self,
         api: Kubernetes,
         ask_sentinel: AskSentinel,
+        ask_primary: AskPrimary,
         pod_scripts: Mapping[str, str],
         now: Callable[[], datetime] = lambda: datetime.now(UTC),
     ) -> None:
         self._api = api
         self._ask_sentinel = ask_sentinel
+        self._ask_primary = ask_primary
         self._pod_scripts = pod_scripts
         self._now = now
         # What is being worked on. A database that takes long keeps only itself waiting.
@@ -154,7 +160,9 @@ class Operator:
         if self._is_due(database.uid, database.generation):
             await self._carry_out(database)
             self._applied[database.uid] = (database.generation, self._now())
-        unfinished = postgres.unfinished(cluster) if database.engine is Engine.POSTGRESQL else ""
+        unfinished = ""
+        if database.engine is Engine.POSTGRESQL:
+            pods, unfinished = await self._look_into_postgres(pods, cluster)
         status = judge(database, pods, before, self._now(), unfinished)
         if status != before:
             await self._api.replace_status(manifest | {"status": status})
@@ -174,6 +182,17 @@ class Operator:
         self._redis[database.uid] = RedisAccess(addresses, redis.password_in(platform_secret))
         await self._apply(redis.customer_services(database))
         await self._apply(redis.workload(database, addresses, self._pod_scripts))
+
+    async def _look_into_postgres(self, pods: list[Pod], cluster: Manifest) -> tuple[list[Pod], str]:
+        """Pods that are ready are not a database that is. Here is what else there is to know."""
+        unfinished = postgres.unfinished(cluster)
+        primary = next((pod for pod in pods if pod.ready and pod.role is Role.PRIMARY), None)
+        if primary is None:
+            return pods, unfinished
+        followers = await self._ask_primary(primary.address)
+        if followers is None:
+            return pods, unfinished or "the primary does not say who follows it"
+        return postgres.mark_lost(pods, followers), unfinished
 
     async def _point_to_primary(self, database: Database, pods: Sequence[Pod], access: RedisAccess) -> None:
         servers = redis.servers(database)
@@ -211,8 +230,8 @@ def pod_scripts() -> dict[str, str]:
 
 
 async def _serve() -> None:
-    async with kubernetes.from_inside() as api:
-        operator = Operator(api, sentinel.named_primary, pod_scripts())
+    async with kubernetes.from_inside() as api, httpx.AsyncClient(timeout=3) as http:
+        operator = Operator(api, sentinel.named_primary, partial(exporter.followers, http), pod_scripts())
         running = asyncio.ensure_future(operator.run())
         asyncio.get_running_loop().add_signal_handler(signal.SIGTERM, running.cancel)
         try:

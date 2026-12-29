@@ -1,8 +1,8 @@
 import pytest
-from unit.core.examples import database
+from unit.core.examples import database, pod
 
-from dbaas.core.model import PLANS, Engine
-from dbaas.core.postgres import cluster, unfinished
+from dbaas.core.model import PLANS, Engine, Role
+from dbaas.core.postgres import cluster, mark_lost, unfinished
 
 ORDERS = database(name="orders", engine=Engine.POSTGRESQL, version="18")
 
@@ -116,3 +116,15 @@ def test_what_is_going_on_in_a_cluster(status: dict[str, str], text: str) -> Non
 
 def test_nothing_has_begun_in_a_cluster_that_nobody_has_seen_yet() -> None:
     assert unfinished({}) == "not begun"
+
+
+def test_what_the_primary_says_about_its_replicas_is_a_few_seconds_old_at_most() -> None:
+    assert cluster(ORDERS)["spec"]["monitoring"] == {"metricsQueriesTTL": "5s"}
+
+
+def test_a_replica_that_the_primary_does_not_name_is_lost() -> None:
+    primary, follower, stray = pod("orders-1", Role.PRIMARY), pod("orders-2"), pod("orders-3")
+    not_ready, helper = pod("orders-4", ready=False), pod("orders-4-join", None)
+    marked = mark_lost([primary, follower, stray, not_ready, helper], {"orders-2"})
+    assert [each.name for each in marked] == ["orders-1", "orders-2", "orders-3", "orders-4", "orders-4-join"]
+    assert [each.name for each in marked if each.lost] == ["orders-3"]

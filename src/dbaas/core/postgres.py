@@ -1,9 +1,10 @@
 """PostgreSQL: CloudNativePG runs it, and this module tells CloudNativePG what to run."""
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence, Set
+from dataclasses import replace
 from typing import Any
 
-from dbaas.core.model import DATABASE_LABEL, Database, Manifest, part_of
+from dbaas.core.model import DATABASE_LABEL, Database, Manifest, Pod, Role, part_of
 
 CLUSTER_API_VERSION = "postgresql.cnpg.io/v1"
 _PROBE = {"periodSeconds": 3, "timeoutSeconds": 5, "failureThreshold": 3}
@@ -47,6 +48,8 @@ def cluster(database: Database) -> Manifest:
             {"name": "KUBERNETES_SERVICE_HOST", "valueFrom": {"fieldRef": {"fieldPath": "status.hostIP"}}},
             {"name": "KUBERNETES_SERVICE_PORT", "value": "6443"},
         ],
+        # The operator asks the primary who follows it. By default the answer may be half a minute old.
+        "monitoring": {"metricsQueriesTTL": "5s"},
     }
     if database.highly_available:
         # "required": without a second server the primary stops confirming writes, and nothing confirmed is ever on one
@@ -68,6 +71,15 @@ def unfinished(cluster: Mapping[str, Any]) -> str:
     """
     phase: str = cluster.get("status", {}).get("phase", "not begun")
     return "" if phase == "Cluster in healthy state" else phase[0].lower() + phase[1:]
+
+
+def mark_lost(pods: Sequence[Pod], followers: Set[str]) -> list[Pod]:
+    """Finds the replicas that do not follow the primary, by the names of those that do.
+
+    CloudNativePG calls them healthy, because they answer. But one that has received something which the new primary
+    never got can follow nobody any more, and the database has a server less than it seems.
+    """
+    return [replace(pod, lost=pod.ready and pod.role is Role.REPLICA and pod.name not in followers) for pod in pods]
 
 
 def _parameters(database: Database) -> dict[str, str]:

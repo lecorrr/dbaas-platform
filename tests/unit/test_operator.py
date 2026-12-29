@@ -34,11 +34,16 @@ class Platform:
         self.kubernetes = FakeKubernetes()
         self.kubernetes.add_customer("shop")
         self.sentinels = Sentinels(self.kubernetes)
+        # Who follows the PostgreSQL primary at an address, or None for no answer.
+        self.followers: dict[str, set[str] | None] = {}
         self.now = NOON
         self.operator = self.another_operator()
 
     def another_operator(self) -> Operator:
-        return Operator(self.kubernetes.api(), self.sentinels.ask, pod_scripts(), lambda: self.now)
+        return Operator(self.kubernetes.api(), self.sentinels.ask, self._followers, pod_scripts(), lambda: self.now)
+
+    async def _followers(self, primary: str) -> set[str] | None:
+        return self.followers[primary]
 
     def round(self, operator: Operator | None = None) -> None:
         async def one_round() -> None:
@@ -52,6 +57,12 @@ class Platform:
             self.kubernetes.add_pod(
                 f"carts-{server}", ready=ready, labels={DATABASE_LABEL: "carts", ROLE_LABEL: "replica"}
             )
+
+    def start_postgres(self) -> None:
+        for number, role in enumerate(("primary", "replica", "replica"), 1):
+            self.kubernetes.add_pod(f"orders-{number}", labels={DATABASE_LABEL: "orders", POSTGRES_ROLE_LABEL: role})
+        self.kubernetes.get("clusters", "orders")["status"] = {"phase": "Cluster in healthy state"}
+        self.followers = {"address-of-orders-1": {"orders-2", "orders-3"}}
 
     def roles(self) -> list[str]:
         return [self.kubernetes.get("pods", f"carts-{server}")["metadata"]["labels"][ROLE_LABEL] for server in range(3)]
@@ -125,17 +136,51 @@ def test_postgresql_is_ready_when_all_its_servers_are(platform: Platform) -> Non
     platform.round()
     assert platform.kubernetes.names("clusters") == {"orders"}
     assert platform.status("orders")["phase"] == "Creating"
-    for number, role in enumerate(("primary", "replica", "replica"), 1):
-        platform.kubernetes.add_pod(f"orders-{number}", labels={DATABASE_LABEL: "orders", POSTGRES_ROLE_LABEL: role})
-    platform.kubernetes.get("clusters", "orders")["status"] = {"phase": "Cluster in healthy state"}
+    platform.start_postgres()
     platform.round()
     assert platform.status("orders")["phase"] == "Ready"
     assert platform.status("orders")["primary"] == "orders-1"
-    # A primary that was cut off has come back. It is ready, too, and does not know yet that there is another one.
-    platform.kubernetes.get("clusters", "orders")["status"] = {"phase": "Failing over"}
+
+
+@pytest.fixture
+def orders(platform: Platform) -> Platform:
+    """A platform with a PostgreSQL database that works."""
+    platform.kubernetes.order("orders", "postgresql", "18")
     platform.round()
-    assert platform.status("orders")["phase"] == "Degraded"
-    assert platform.status("orders")["message"] == "3 of 3 servers ready; failing over"
+    platform.start_postgres()
+    platform.round()
+    assert platform.status("orders")["phase"] == "Ready"
+    return platform
+
+
+def test_an_old_primary_that_has_come_back_is_not_a_replica_yet(orders: Platform) -> None:
+    """It was cut off. It is ready, too, and does not know that there is another one."""
+    orders.kubernetes.get("clusters", "orders")["status"] = {"phase": "Failing over"}
+    orders.round()
+    assert orders.status("orders")["phase"] == "Degraded"
+    assert orders.status("orders")["message"] == "3 of 3 servers ready; failing over"
+
+
+@pytest.mark.parametrize(
+    ("followers", "phase", "message"),
+    [
+        ({"orders-2"}, "Degraded", "2 of 3 servers ready; orders-3 does not follow the primary"),
+        (None, "Degraded", "3 of 3 servers ready; the primary does not say who follows it"),
+    ],
+)
+def test_a_replica_has_to_follow_the_primary(
+    orders: Platform, followers: set[str] | None, phase: str, message: str
+) -> None:
+    orders.followers = {"address-of-orders-1": followers}
+    orders.round()
+    assert (orders.status("orders")["phase"], orders.status("orders")["message"]) == (phase, message)
+
+
+def test_without_a_primary_there_is_nobody_to_ask(orders: Platform) -> None:
+    orders.kubernetes.get("pods", "orders-1")["metadata"]["labels"][POSTGRES_ROLE_LABEL] = "unhealthy"
+    orders.followers = {}
+    orders.round()
+    assert orders.status("orders")["message"] == "2 of 3 servers ready; no primary"
 
 
 def test_nobody_is_the_primary_of_a_new_redis_before_a_server_has_started(platform: Platform) -> None:

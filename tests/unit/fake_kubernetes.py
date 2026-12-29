@@ -47,7 +47,8 @@ class FakeKubernetes:
     def add_pod(self, name: str, *, ready: bool = True, labels: dict[str, str], customer: str = "shop") -> None:
         conditions = [{"type": "Ready", "status": str(ready)}]
         metadata = {"namespace": customer, "name": name, "labels": labels}
-        self._store("pods", {"metadata": metadata, "status": {"conditions": conditions}})
+        # In a real one it is a number. This one can be read.
+        self._store("pods", {"metadata": metadata, "status": {"conditions": conditions, "podIP": f"address-of-{name}"}})
 
     def get(self, plural: str, name: str, customer: str = "shop") -> Manifest:
         return self.objects[plural, customer, name]

@@ -128,6 +128,9 @@ class Pod:
     unscheduled: Unscheduled | None = None
     # Changes with every change of the pod, so that a decision about an older state can be refused.
     resource_version: str = ""
+    address: str = ""
+    # It says that it is ready, and the primary does not know it.
+    lost: bool = False
 
 
 def parse_pod(manifest: Mapping[str, Any]) -> Pod:
@@ -147,6 +150,7 @@ def parse_pod(manifest: Mapping[str, Any]) -> Pod:
         ready=conditions.get("Ready", {}).get("status") == "True" and "deletionTimestamp" not in metadata,
         unscheduled=unscheduled,
         resource_version=metadata["resourceVersion"],
+        address=manifest.get("status", {}).get("podIP", ""),
     )
 
 

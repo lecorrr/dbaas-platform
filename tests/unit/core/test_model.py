@@ -79,11 +79,17 @@ def test_a_pod_says_its_role_in_our_label_or_in_cloudnativepgs() -> None:
         None,
         "42",
     )
+    assert not ours.lost
     labels = {"cnpg.io/instanceRole": "replica"}
     theirs = parse_pod(pod_manifest(metadata={"name": "orders-2", "resourceVersion": "1", "labels": labels}))
     assert theirs.role is Role.REPLICA
     nobodys = parse_pod(pod_manifest(metadata={"name": "orders-1-initdb", "resourceVersion": "1", "labels": {}}))
     assert nobodys.role is None
+
+
+def test_a_pod_has_an_address_as_soon_as_it_has_a_place() -> None:
+    assert parse_pod(pod_manifest(status={"podIP": "10.42.0.19"})).address == "10.42.0.19"
+    assert parse_pod(pod_manifest(status={})).address == ""
 
 
 def test_a_role_that_nobody_knows_is_no_role() -> None:

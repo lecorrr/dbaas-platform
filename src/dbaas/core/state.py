@@ -43,7 +43,7 @@ def judge(
     database: Database, pods: Sequence[Pod], before: Mapping[str, Any], now: datetime, unfinished: str = ""
 ) -> Manifest:
     """The new status of a database, from its pods, from the status it had `before`, and from what is still going on."""
-    ready = [pod for pod in pods if pod.ready and pod.role]
+    ready = [pod for pod in pods if pod.ready and pod.role and not pod.lost]
     primary = next((pod.name for pod in ready if pod.role is Role.PRIMARY), None)
     phase = _phase(database, ready=len(ready), has_primary=primary is not None, created=was_created(before))
     if phase is Phase.READY and unfinished:
@@ -74,6 +74,7 @@ def _message(database: Database, pods: Sequence[Pod], now: datetime, *, ready: i
     parts = [f"{ready} of {database.servers} servers ready"]
     if ready and not has_primary:
         parts.append("no primary")
+    parts += [f"{pod.name} does not follow the primary" for pod in pods if pod.lost]
     # For a moment every new pod has no place.
     homeless = {pod.unscheduled for pod in pods if pod.unscheduled and now - pod.unscheduled.since > _PATIENCE}
     parts += sorted(f"no place for a server: {each.reason}" for each in homeless)

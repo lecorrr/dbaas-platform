@@ -1,4 +1,5 @@
 from collections import Counter
+from dataclasses import replace
 from typing import Any
 
 import pytest
@@ -69,6 +70,17 @@ def test_servers_that_are_ready_are_not_enough_while_something_is_going_on(
 ) -> None:
     status = judge(database(), [PRIMARY, *REPLICAS], before, NOON, "failing over")
     assert (status["phase"], status["message"]) == (phase, "3 of 3 servers ready; failing over")
+
+
+def test_a_replica_that_follows_nobody_does_not_count() -> None:
+    lost = [replace(each, lost=True) for each in REPLICAS]
+    one = judge(database(), [PRIMARY, REPLICAS[0], lost[1]], {"phase": "Ready"}, NOON)
+    assert (one["phase"], one["message"]) == (
+        Phase.DEGRADED,
+        "2 of 3 servers ready; carts-2 does not follow the primary",
+    )
+    both = judge(database(), [PRIMARY, *lost], {"phase": "Ready"}, NOON)
+    assert both["phase"] == Phase.UNAVAILABLE
 
 
 def test_a_single_server_is_enough_for_a_database_that_has_only_one() -> None:
