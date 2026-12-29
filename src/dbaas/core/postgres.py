@@ -17,7 +17,7 @@ from dbaas.core.model import (
 
 CLUSTER_API_VERSION = "postgresql.cnpg.io/v1"
 PLATFORM_USER = "dbaas_platform"
-_BACKUP_PLUGIN = "barman-cloud.cloudnative-pg.io"
+BACKUP_PLUGIN = "barman-cloud.cloudnative-pg.io"
 # Each program asks the Kubernetes on its own computer. Otherwise the death of another computer could take the lease
 # away from a primary that is well, because it was just talking to the Kubernetes there.
 _KUBERNETES_HERE = [
@@ -71,7 +71,7 @@ def cluster(database: Database) -> Manifest:
         "monitoring": {"metricsQueriesTTL": "5s"},
         "plugins": [
             {
-                "name": _BACKUP_PLUGIN,
+                "name": BACKUP_PLUGIN,
                 "isWALArchiver": True,
                 "parameters": {"barmanObjectName": SECOND_SITE, "serverName": database.archive},
             }
@@ -189,4 +189,7 @@ def _parameters(database: Database) -> dict[str, str]:
         # How much of its log the primary keeps for a replica that comes back. One that has missed more reads it at the
         # second site.
         "wal_keep_size": f"{disk_mib // 4}MB",
+        # The second site gets whole files of the log only. So one is closed after this time even if it is not full, as
+        # soon as there is anything in it. If this site is lost, this is what is lost of the data.
+        "archive_timeout": "60s",
     }

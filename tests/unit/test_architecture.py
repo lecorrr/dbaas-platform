@@ -19,7 +19,7 @@ def imported(folder: str) -> set[str]:
 
 def test_the_core_decides_and_touches_nothing_outside() -> None:
     harmless = {"base64", "collections", "collections.abc", "dataclasses", "datetime", "enum", "typing"}
-    assert imported("dbaas/core") <= harmless | {"dbaas.core.model"}
+    assert {name for name in imported("dbaas/core") if not name.startswith("dbaas.core.")} <= harmless
 
 
 def test_the_product_knows_nothing_of_the_lab() -> None:

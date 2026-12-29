@@ -1,8 +1,6 @@
 """Redis: the platform runs it itself, with a Sentinel beside every Redis."""
 
-import base64
 from collections.abc import Mapping, Sequence
-from typing import Any
 
 from dbaas.core.model import DATABASE_LABEL, ROLE_LABEL, Database, Manifest, Role, part_of
 
@@ -55,10 +53,6 @@ def customer_services(database: Database) -> list[Manifest]:
         service("rw", Role.PRIMARY, even_if_not_ready=True),
         service("ro", Role.REPLICA, even_if_not_ready=False),
     ]
-
-
-def password_in(secret: Mapping[str, Any]) -> str:
-    return base64.b64decode(secret["data"]["password"]).decode()
 
 
 def secrets(database: Database, *, customer_password: str, platform_password: str) -> list[Manifest]:

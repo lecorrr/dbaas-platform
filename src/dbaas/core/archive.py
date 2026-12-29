@@ -1,0 +1,105 @@
+"""An archive: what the second site has of one database, and which moments can be restored from it.
+
+It outlives its database. The day on which a database is deleted by mistake is the day on which its archive is needed.
+"""
+
+from collections.abc import Mapping
+from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
+from typing import Any
+
+from dbaas.core.model import API_VERSION, Database, Manifest
+
+KIND = "Archive"
+# How long a base backup is offered for a restore, so that any moment of the last seven days can come back. The second
+# site keeps it for longer than that, and lets nobody delete it before.
+KEPT = timedelta(days=8)
+# When something should have arrived again by now.
+_LATE = timedelta(minutes=5)
+
+
+@dataclass(frozen=True)
+class Range:
+    """Every second of it can be restored, the first and the last one included."""
+
+    first: datetime
+    last: datetime
+    # The rest is about PostgreSQL only. It counts its primaries, and each of them begins a new timeline.
+    timeline: int = 0
+    # Our last mark in the log. Nothing that comes after it in this range has changed anything.
+    marked: datetime | None = None
+    lsn: str = ""
+
+
+@dataclass(frozen=True)
+class Archive:
+    customer: str
+    name: str
+    uid: str
+    database: str
+    # The newest one comes first.
+    ranges: tuple[Range, ...] = ()
+
+
+def new_archive(database: Database) -> Manifest:
+    """It says what it is about, because the database may be gone when somebody wants to know."""
+    spec = {
+        "database": database.name,
+        "engine": database.engine.value,
+        "version": database.version,
+        "plan": database.plan.name,
+    }
+    metadata = {"namespace": database.customer, "name": database.archive}
+    return {"apiVersion": API_VERSION, "kind": KIND, "metadata": metadata, "spec": spec}
+
+
+def parse_archive(manifest: Mapping[str, Any]) -> Archive:
+    metadata = manifest["metadata"]
+    return Archive(
+        customer=metadata["namespace"],
+        name=metadata["name"],
+        uid=metadata["uid"],
+        database=manifest["spec"]["database"],
+        ranges=tuple(
+            Range(
+                first=datetime.fromisoformat(each["from"]),
+                last=datetime.fromisoformat(each["until"]),
+                timeline=each.get("timeline", 0),
+                marked=datetime.fromisoformat(each["marked"]) if "marked" in each else None,
+                lsn=each.get("lsn", ""),
+            )
+            for each in manifest.get("status", {}).get("ranges", [])
+        ),
+    )
+
+
+def status_of(archive: Archive, message: str) -> Manifest:
+    """What `parse_archive` reads again, and a word about what is wrong."""
+    ranges = [
+        _without_nothing(
+            {
+                "from": _text(each.first),
+                "until": _text(each.last),
+                "timeline": each.timeline,
+                "marked": _text(each.marked),
+                "lsn": each.lsn,
+            }
+        )
+        for each in archive.ranges
+    ]
+    return _without_nothing({"ranges": ranges, "message": message})
+
+
+def lateness(archive: Archive, now: datetime) -> str:
+    """What to say about an archive that seems to be left behind, or nothing."""
+    if not archive.ranges:
+        return "nothing can be restored yet"
+    return "nothing has arrived since then" if now - archive.ranges[0].last > _LATE else ""
+
+
+def _without_nothing(fields: Mapping[str, Any]) -> Manifest:
+    return {name: value for name, value in fields.items() if value}
+
+
+def _text(moment: datetime | None) -> str:
+    return moment.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ") if moment else ""

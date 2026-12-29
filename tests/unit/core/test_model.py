@@ -1,3 +1,4 @@
+import base64
 from datetime import UTC, datetime
 from typing import Any
 
@@ -16,6 +17,7 @@ from dbaas.core.model import (
     parse_database,
     parse_pod,
     part_of,
+    password_in,
 )
 
 
@@ -145,3 +147,7 @@ def test_every_part_of_a_database_goes_away_with_it() -> None:
             ],
         },
     }
+
+
+def test_a_password_is_read_from_a_secret_the_way_kubernetes_returns_it() -> None:
+    assert password_in({"data": {"password": base64.b64encode(b"ours").decode()}}) == "ours"

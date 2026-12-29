@@ -1,4 +1,3 @@
-import base64
 from typing import Any
 
 from unit.core.examples import database, identity
@@ -83,10 +82,6 @@ def test_the_customers_secret_has_all_that_a_program_needs() -> None:
     assert platforms["stringData"] == {"password": "ours"}
     assert "ours" not in str(customers)
     assert (customers["kind"], platforms["kind"]) == ("Secret", "Secret")
-
-
-def test_a_password_is_read_from_a_secret_the_way_kubernetes_returns_it() -> None:
-    assert redis.password_in({"data": {"password": base64.b64encode(b"ours").decode()}}) == "ours"
 
 
 def test_the_pods_can_mount_the_mark_that_the_database_was_in_use() -> None:

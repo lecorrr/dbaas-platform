@@ -1,5 +1,6 @@
 """What a customer can order, and what the platform sees of it."""
 
+import base64
 from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import datetime
@@ -97,11 +98,13 @@ class Database:
 
     @property
     def archive(self) -> str:
-        """The folder at the second site with everything that this database is restored from.
+        """The folder at the second site with everything that this database is restored from."""
+        return archive_name(self.name, self.uid)
 
-        The next database of the same name gets another one.
-        """
-        return f"{self.name}-{self.uid[:8]}"
+
+def archive_name(database: str, uid: str) -> str:
+    """The next database of the same name gets another one."""
+    return f"{database}-{uid[:8]}"
 
 
 def parse_database(manifest: Mapping[str, Any]) -> Database:
@@ -122,6 +125,10 @@ def parse_database(manifest: Mapping[str, Any]) -> Database:
         plan=plan,
         highly_available=spec["highlyAvailable"],
     )
+
+
+def password_in(secret: Mapping[str, Any]) -> str:
+    return base64.b64decode(secret["data"]["password"]).decode()
 
 
 class Role(StrEnum):

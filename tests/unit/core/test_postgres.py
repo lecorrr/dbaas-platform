@@ -62,6 +62,7 @@ def test_the_plan_decides_the_size() -> None:
         "wal_retrieve_retry_interval": "1s",
         "wal_receiver_timeout": "40s",
         "wal_keep_size": "256MB",
+        "archive_timeout": "60s",
     }
     medium = cluster(database(engine=Engine.POSTGRESQL, version="18", plan=PLANS["medium"]))["spec"]
     assert medium["storage"] == {"size": "4Gi"}

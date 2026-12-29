@@ -1,0 +1,183 @@
+"""Which moments of a PostgreSQL database can be restored: from its base backups, its log, and our marks in the log.
+
+A base backup and the log from there on lead to any moment. But PostgreSQL recognises a moment only by a commit that
+comes after it. So the platform commits something of its own from time to time, and that is a mark.
+"""
+
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass, replace
+from datetime import datetime, timedelta
+from typing import Any
+
+from dbaas.core.archive import KEPT, KIND, Archive, Range, lateness
+from dbaas.core.model import API_VERSION, GROUP, Manifest
+from dbaas.core.postgres import BACKUP_PLUGIN, CLUSTER_API_VERSION
+
+ARCHIVE_LABEL = f"{GROUP}/archive"
+_SECOND = timedelta(seconds=1)
+# A new primary has other work at first, and its replicas are not back yet.
+_AFTER_A_FAILOVER = timedelta(seconds=60)
+_AFTER_A_FAILURE = timedelta(minutes=5)
+_EVERY = timedelta(hours=24)
+# Whoever restores a database reads its log since the last base backup. A file of the log is closed after a minute at
+# the latest, so this is a quiet day. A busy database gets its next base backup sooner.
+_FILES = 24 * 60
+# No base backup takes that long. Whoever was at it is gone.
+_GIVEN_UP = timedelta(hours=1)
+
+
+@dataclass(frozen=True)
+class Mark:
+    """A commit of ours. Everything that was confirmed to a customer before `at` stands in front of it in the log."""
+
+    at: datetime
+    lsn: str
+    # The file of the log that it is in. The name begins with the timeline.
+    file: str
+    # What PostgreSQL says about its transactions as long as nobody has written since. Empty if somebody was writing
+    # just then.
+    silence: str
+
+
+@dataclass(frozen=True)
+class LogState:
+    """What a primary says about its log."""
+
+    at: datetime
+    # Its transactions at that moment or a little later.
+    transactions: str
+    # The last file that the second site has.
+    archived: str
+
+
+@dataclass(frozen=True)
+class BaseBackup:
+    """All files of a database, and the log of the time while they were read."""
+
+    name: str
+    ordered: datetime
+    # The first second that can be restored with it, as soon as it is complete.
+    first: datetime | None = None
+    # The first file of the log that belongs to it.
+    file: str = ""
+    # Why it failed, if it did.
+    error: str | None = None
+
+
+def silence(before: str, number: int) -> str:
+    """PostgreSQL's words for: transaction `number` was the last one, and none is going on.
+
+    `before` is what it said just before that transaction.
+    """
+    return f"{number + 1}:{number + 1}:" if before == f"{number}:{number}:" else ""
+
+
+def last_archived(marks: Sequence[Mark], log: LogState) -> Mark | None:
+    """Our newest mark at the second site. What the present primary has sent says nothing about the one before it."""
+    there = [mark for mark in marks if _timeline(mark.file) == _timeline(log.archived) and mark.file <= log.archived]
+    return max(there, key=lambda mark: mark.at, default=None)
+
+
+def is_mark_due(marks: Sequence[Mark], base_backups: Sequence[BaseBackup], log: LogState) -> bool:
+    """After every change, and after every base backup: nobody can stop at a mark that lies before the end of it."""
+    if not marks or log.transactions != marks[-1].silence:
+        return True
+    return any(each.first > marks[-1].at for each in base_backups if each.first)
+
+
+def extended(archive: Archive, base_backups: Sequence[BaseBackup], mark: Mark, log: LogState) -> Archive:
+    """What can be restored, now that this mark is at the second site."""
+    timeline, before_the_mark = _timeline(mark.file), _second_before(mark.at)
+    last = _second_before(log.at) if log.transactions == mark.silence else before_the_mark
+    if archive.ranges and archive.ranges[0].timeline == timeline:
+        longer = replace(archive.ranges[0], last=last, marked=mark.at, lsn=mark.lsn)
+        return replace(archive, ranges=(longer, *archive.ranges[1:]))
+    # The last primary may have taken a part of its log with it. So a new range begins, with the first base backup that
+    # was made since.
+    beginnings = [each.first for each in base_backups if each.first and _timeline(each.file) == timeline]
+    if not beginnings or min(beginnings) > before_the_mark:
+        return archive
+    return replace(archive, ranges=(Range(min(beginnings), last, timeline, mark.at, mark.lsn), *archive.ranges))
+
+
+def kept(archive: Archive, base_backups: Sequence[BaseBackup]) -> Archive:
+    """A range begins with the oldest base backup in it, and is gone when that was the last one."""
+    ranges = []
+    for each in archive.ranges:
+        inside = [backup.first for backup in base_backups if backup.first and each.first <= backup.first <= each.last]
+        if inside:
+            ranges.append(replace(each, first=min(inside)))
+    return replace(archive, ranges=tuple(ranges))
+
+
+def is_base_backup_due(base_backups: Sequence[BaseBackup], file: str, primary_since: datetime, now: datetime) -> bool:
+    """Whether it is time for the next base backup. The log has got to `file`."""
+    latest = _latest(base_backups)
+    if latest and not latest.first and now - latest.ordered < (_GIVEN_UP if latest.error is None else _AFTER_A_FAILURE):
+        return False
+    useful = _latest([each for each in base_backups if each.first and _timeline(each.file) == _timeline(file)])
+    if useful is None:
+        return now - primary_since >= _AFTER_A_FAILOVER
+    return now - useful.ordered >= _EVERY or _number(file) - _number(useful.file) >= _FILES
+
+
+def useless(base_backups: Sequence[BaseBackup], now: datetime) -> list[BaseBackup]:
+    """Those that are too old, and those that never became one. What a failure has to say is kept until the next try."""
+    latest = _latest(base_backups)
+    return [each for each in base_backups if now - each.ordered > KEPT or (not each.first and each != latest)]
+
+
+def trouble(archive: Archive, base_backups: Sequence[BaseBackup], now: datetime) -> str:
+    latest = _latest(base_backups)
+    if latest and latest.error is not None:
+        return f"the last base backup failed: {latest.error}"
+    return lateness(archive, now)
+
+
+def new_base_backup(archive: Archive, now: datetime) -> Manifest:
+    """An order for CloudNativePG. It belongs to the archive, and not to the database."""
+    return {
+        "apiVersion": CLUSTER_API_VERSION,
+        "kind": "Backup",
+        "metadata": {
+            "namespace": archive.customer,
+            "name": f"{archive.name}-{now:%y%m%d%H%M%S}",
+            "labels": {ARCHIVE_LABEL: archive.name},
+            "ownerReferences": [{"apiVersion": API_VERSION, "kind": KIND, "name": archive.name, "uid": archive.uid}],
+        },
+        "spec": {
+            "cluster": {"name": archive.database},
+            "method": "plugin",
+            "pluginConfiguration": {"name": BACKUP_PLUGIN},
+        },
+    }
+
+
+def parse_base_backup(manifest: Mapping[str, Any]) -> BaseBackup:
+    metadata, status = manifest["metadata"], manifest.get("status", {})
+    backup = BaseBackup(name=metadata["name"], ordered=datetime.fromisoformat(metadata["creationTimestamp"]))
+    if status.get("phase") == "failed":
+        return replace(backup, error=status.get("error", "for no reason that is known"))
+    if status.get("phase") != "completed":
+        return backup
+    # The time is cut off to a second.
+    return replace(backup, first=datetime.fromisoformat(status["stoppedAt"]) + _SECOND, file=status["beginWal"])
+
+
+def _second_before(moment: datetime) -> datetime:
+    """The last one that was over by then."""
+    return moment.replace(microsecond=0) - _SECOND
+
+
+def _latest(base_backups: Sequence[BaseBackup]) -> BaseBackup | None:
+    return max(base_backups, key=lambda each: each.ordered, default=None)
+
+
+def _timeline(file: str) -> int:
+    return int(file[:8] or "0", 16)
+
+
+def _number(file: str) -> int:
+    """After the timeline come two more numbers of eight digits, and the second one begins anew after 255."""
+    high, low = divmod(int(file[8:], 16), 2**32)
+    return high * 256 + low

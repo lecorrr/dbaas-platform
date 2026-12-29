@@ -29,6 +29,7 @@ from dbaas.core.model import (
     Role,
     parse_database,
     parse_pod,
+    password_in,
 )
 from dbaas.core.state import judge, majority, role_changes, was_created
 from dbaas.kubernetes import ConflictError, Kubernetes
@@ -142,7 +143,7 @@ class Operator:
         platform_secret = await self._api.get("v1", "Secret", database.customer, database.platform_secret)
         services = await self._apply(redis.server_services(database))
         addresses = [service["spec"]["clusterIP"] for service in services]
-        self._redis[database.uid] = RedisAccess(addresses, redis.password_in(platform_secret))
+        self._redis[database.uid] = RedisAccess(addresses, password_in(platform_secret))
         await self._apply(redis.customer_services(database))
         await self._apply(redis.workload(database, addresses, self._pod_scripts))
 

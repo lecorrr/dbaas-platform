@@ -1,0 +1,211 @@
+from dataclasses import replace
+from datetime import timedelta
+from typing import Any
+
+import pytest
+from unit.core.examples import NOON, identity
+
+from dbaas.core.archive import Archive, Range
+from dbaas.core.model import Manifest
+from dbaas.core.postgres_log import (
+    BaseBackup,
+    LogState,
+    Mark,
+    extended,
+    is_base_backup_due,
+    is_mark_due,
+    kept,
+    last_archived,
+    new_base_backup,
+    parse_base_backup,
+    silence,
+    trouble,
+    useless,
+)
+
+SECOND, MINUTE, HOUR = timedelta(seconds=1), timedelta(minutes=1), timedelta(hours=1)
+EMPTY = Archive(customer="shop", name="orders-0a1b2c3d", uid="uid-9", database="orders")
+
+
+def file(number: int, *, timeline: int = 3) -> str:
+    return f"{timeline:08X}{number // 256:08X}{number % 256:08X}"
+
+
+def mark(at: timedelta, number: int = 7, *, timeline: int = 3, silence: str = "") -> Mark:
+    return Mark(NOON + at, f"0/{number:X}000060", file(number, timeline=timeline), silence)
+
+
+def log(at: timedelta, number: int = 7, *, transactions: str = "900:900:") -> LogState:
+    return LogState(NOON + at, transactions, file(number))
+
+
+def base_backup(at: timedelta, number: int = 7, *, timeline: int = 3) -> BaseBackup:
+    """One that was ordered then, and took a minute."""
+    name = f"ordered-after-{at}"
+    return BaseBackup(name, NOON + at, first=NOON + at + MINUTE, file=file(number, timeline=timeline))
+
+
+def archive(*ranges: Range) -> Archive:
+    return replace(EMPTY, ranges=ranges)
+
+
+def test_nobody_writes_when_ours_was_the_last_transaction_and_none_was_going_on() -> None:
+    assert silence("742:742:", 742) == "743:743:"
+    # Somebody was at it, or was faster.
+    assert silence("741:742:741", 742) == ""
+    assert silence("742:742:", 743) == ""
+
+
+def test_a_mark_has_arrived_with_the_file_that_it_is_in() -> None:
+    marks = [mark(1 * MINUTE, 7), mark(2 * MINUTE, 8), mark(3 * MINUTE, 8), mark(4 * MINUTE, 9)]
+    assert last_archived(marks, log(5 * MINUTE, 6)) is None
+    assert last_archived(marks, log(5 * MINUTE, 7)) == marks[0]
+    assert last_archived(marks, log(5 * MINUTE, 8)) == marks[2]
+    assert last_archived(marks, LogState(NOON, "", archived="")) is None
+
+
+def test_a_file_of_the_new_primary_does_not_say_that_the_old_one_had_sent_everything() -> None:
+    of_the_old_one = mark(1 * MINUTE, 7, timeline=2)
+    assert last_archived([of_the_old_one], log(5 * MINUTE, 9)) is None
+
+
+def test_a_database_can_be_restored_since_its_first_base_backup() -> None:
+    one = extended(EMPTY, [base_backup(0 * MINUTE)], mark(90 * SECOND), log(95 * SECOND))
+    assert one.ranges == (Range(NOON + 60 * SECOND, NOON + 89 * SECOND, 3, NOON + 90 * SECOND, "0/7000060"),)
+    two = extended(one, [base_backup(0 * MINUTE)], mark(150 * SECOND, 8), log(155 * SECOND, 8))
+    assert two.ranges == (Range(NOON + 60 * SECOND, NOON + 149 * SECOND, 3, NOON + 150 * SECOND, "0/8000060"),)
+
+
+def test_a_mark_that_came_before_the_base_backup_was_complete_says_nothing_about_it() -> None:
+    unfinished = BaseBackup("one", NOON)
+    assert extended(EMPTY, [unfinished], mark(90 * SECOND), log(95 * SECOND)) == EMPTY
+    assert extended(EMPTY, [base_backup(0 * MINUTE)], mark(60 * SECOND), log(95 * SECOND)) == EMPTY
+    assert extended(EMPTY, [base_backup(0 * MINUTE)], mark(61 * SECOND), log(95 * SECOND)).ranges
+    # Not even if nobody has written since. PostgreSQL does not stop before the end of the base backup.
+    quiet = mark(60 * SECOND, silence="743:743:")
+    assert extended(EMPTY, [base_backup(0 * MINUTE)], quiet, log(3 * HOUR, transactions="743:743:")) == EMPTY
+
+
+def test_a_mark_is_due_after_every_change_and_after_every_base_backup() -> None:
+    quiet, still, busy = mark(90 * SECOND, silence="743:743:"), "743:743:", "743:744:743"
+    assert is_mark_due([], [], log(2 * HOUR, transactions=still))
+    assert is_mark_due([quiet], [], log(2 * HOUR, transactions=busy))
+    # Nobody knows whether anybody has written since.
+    assert is_mark_due([quiet, mark(95 * SECOND)], [], log(2 * HOUR, transactions=still))
+    before, unfinished = base_backup(30 * SECOND), BaseBackup("one", NOON + HOUR)
+    assert not is_mark_due([quiet], [before, unfinished], log(2 * HOUR, transactions=still))
+    after = base_backup(31 * SECOND)
+    assert is_mark_due([quiet], [before, after], log(2 * HOUR, transactions=still))
+
+
+def test_as_long_as_nobody_writes_the_last_mark_is_good_for_the_present() -> None:
+    quiet = mark(90 * SECOND, silence="743:743:")
+    (one,) = extended(EMPTY, [base_backup(0 * MINUTE)], quiet, log(3 * HOUR, transactions="743:743:")).ranges
+    assert (one.last, one.marked) == (NOON + 3 * HOUR - SECOND, NOON + 90 * SECOND)
+    (one,) = extended(EMPTY, [base_backup(0 * MINUTE)], quiet, log(3 * HOUR, transactions="743:744:743")).ranges
+    assert one.last == NOON + 89 * SECOND
+
+
+def test_with_a_new_primary_a_new_range_begins_when_it_has_a_base_backup_of_its_own() -> None:
+    old = Range(NOON, NOON + HOUR, 2, NOON + HOUR + SECOND, "0/6000060")
+    backups = [base_backup(-1 * MINUTE, 1, timeline=2)]
+    new_mark = mark(3 * HOUR, 9, timeline=26)
+    assert extended(archive(old), backups, new_mark, log(3 * HOUR, 9)) == archive(old)
+    backups += [base_backup(2 * HOUR + shift, 8, timeline=26) for shift in (0 * MINUTE, 1 * MINUTE)]
+    both = extended(archive(old), backups, new_mark, log(3 * HOUR, 9))
+    new, untouched = both.ranges
+    assert untouched == old
+    assert (new.first, new.last, new.timeline) == (NOON + 2 * HOUR + MINUTE, NOON + 3 * HOUR - SECOND, 26)
+    longer, untouched = extended(both, backups, mark(4 * HOUR, 9, timeline=26), log(4 * HOUR, 9)).ranges
+    assert (longer.first, longer.last, untouched) == (new.first, NOON + 4 * HOUR - SECOND, old)
+
+
+def test_a_range_begins_with_its_oldest_base_backup_and_goes_with_its_last_one() -> None:
+    old, new = Range(NOON, NOON + HOUR, 2), Range(NOON + 2 * HOUR, NOON + 9 * HOUR, 3)
+    first, second = base_backup(3 * HOUR), base_backup(5 * HOUR)
+    unfinished = BaseBackup("one", NOON + 30 * MINUTE)
+    left = kept(archive(new, old), [second, unfinished, first])
+    assert left.ranges == (Range(NOON + 3 * HOUR + MINUTE, NOON + 9 * HOUR, 3),)
+    assert kept(left, [first, second]) == left
+    # One that is complete, and nothing that comes after it has arrived yet.
+    assert kept(archive(new), [base_backup(9 * HOUR)]).ranges == ()
+    assert kept(archive(new), [base_backup(9 * HOUR - MINUTE)]).ranges == (replace(new, first=new.last),)
+
+
+@pytest.mark.parametrize(
+    ("backups", "due"),
+    [
+        # Nothing is there: a minute after there was a primary.
+        ([], {59 * SECOND: False, 60 * SECOND: True}),
+        # One is on its way, or somebody died who was at it.
+        ([BaseBackup("one", NOON)], {61 * SECOND: False, HOUR - SECOND: False, HOUR: True}),
+        ([BaseBackup("one", NOON, error="no")], {61 * SECOND: False, 299 * SECOND: False, 300 * SECOND: True}),
+        ([base_backup(0 * HOUR)], {24 * HOUR - SECOND: False, 24 * HOUR: True}),
+        # One before the last failover is of no use.
+        ([base_backup(0 * HOUR, 5, timeline=2)], {59 * SECOND: False, 60 * SECOND: True}),
+        # A failure does not make the good one older.
+        ([base_backup(0 * HOUR), BaseBackup("one", NOON + HOUR, error="no")], {2 * HOUR: False, 24 * HOUR: True}),
+    ],
+)
+def test_a_base_backup_is_due(backups: list[BaseBackup], due: dict[timedelta, bool]) -> None:
+    assert {after: is_base_backup_due(backups, file(7), NOON, NOON + after) for after in due} == due
+
+
+@pytest.mark.parametrize("number", [5, 0xA1B2C3D4E5])
+def test_a_busy_database_gets_its_next_base_backup_sooner(number: int) -> None:
+    backups = [base_backup(0 * HOUR, number)]
+    assert not is_base_backup_due(backups, file(number + 1439), NOON, NOON + HOUR)
+    assert is_base_backup_due(backups, file(number + 1440), NOON, NOON + HOUR)
+
+
+def test_what_is_older_than_eight_days_goes_and_what_failed_before_the_last_try() -> None:
+    old, good = base_backup(0 * HOUR), base_backup(5 * HOUR)
+    failed, latest = (BaseBackup(f"at-{at}", NOON + at, error="no") for at in (6 * HOUR, 7 * HOUR))
+    everything = [old, good, failed, latest]
+    assert useless(everything, NOON + 8 * HOUR) == [failed]
+    assert useless(everything, NOON + 8 * 24 * HOUR) == [failed]
+    assert useless(everything, NOON + 8 * 24 * HOUR + SECOND) == [old, failed]
+    assert useless([], NOON) == []
+
+
+def test_the_customer_hears_what_is_wrong() -> None:
+    fine = archive(Range(NOON, NOON + HOUR))
+    assert trouble(fine, [base_backup(0 * HOUR)], NOON + HOUR) == ""
+    assert trouble(fine, [base_backup(0 * HOUR)], NOON + 2 * HOUR) == "nothing has arrived since then"
+    failed = BaseBackup("one", NOON + HOUR, error="no space")
+    assert trouble(fine, [failed, base_backup(0 * HOUR)], NOON + HOUR) == "the last base backup failed: no space"
+
+
+def test_a_base_backup_belongs_to_the_archive() -> None:
+    order = new_base_backup(EMPTY, NOON)
+    assert identity(order) == "postgresql.cnpg.io/v1 Backup shop/orders-0a1b2c3d-261201120000"
+    assert order["metadata"]["labels"] == {"dbaas.internal/archive": "orders-0a1b2c3d"}
+    (owner,) = order["metadata"]["ownerReferences"]
+    assert owner == {
+        "apiVersion": "dbaas.internal/v1alpha1",
+        "kind": "Archive",
+        "name": "orders-0a1b2c3d",
+        "uid": "uid-9",
+    }
+    assert order["spec"] == {
+        "cluster": {"name": "orders"},
+        "method": "plugin",
+        "pluginConfiguration": {"name": "barman-cloud.cloudnative-pg.io"},
+    }
+    # The longest name that a database can have. A label takes 63 characters.
+    longest = replace(EMPTY, name=f"{40 * 'x'}-0a1b2c3d")
+    assert len(new_base_backup(longest, NOON)["metadata"]["name"]) <= 63
+
+
+def in_kubernetes(**status: Any) -> Manifest:
+    metadata = {"namespace": "shop", "name": "one", "creationTimestamp": "2026-12-01T12:00:00Z"}
+    return {"metadata": metadata, **({"status": status} if status else {})}
+
+
+def test_what_cloudnative_pg_says_about_a_base_backup() -> None:
+    assert parse_base_backup(in_kubernetes()) == BaseBackup("one", NOON)
+    assert parse_base_backup(in_kubernetes(phase="running")) == BaseBackup("one", NOON)
+    complete = in_kubernetes(phase="completed", stoppedAt="2026-12-01T12:00:41Z", beginWal=file(7))
+    assert parse_base_backup(complete) == BaseBackup("one", NOON, first=NOON + 42 * SECOND, file=file(7))
+    assert parse_base_backup(in_kubernetes(phase="failed", error="no space")).error == "no space"
+    assert parse_base_backup(in_kubernetes(phase="failed")).error == "for no reason that is known"
