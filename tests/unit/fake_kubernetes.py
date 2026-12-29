@@ -29,6 +29,8 @@ class FakeKubernetes:
         self.changes = 0
         # Requests that fail: the start of "METHOD plural/name", and the HTTP status. With 0 there is no answer.
         self.broken: dict[str, int] = {}
+        # The kinds of which nothing goes when it is deleted, because the server that it is on is away.
+        self.held: set[str] = set()
         # Whether the part of Kubernetes that counts has found out that there are databases.
         self.counts_databases = True
         self.clock: Callable[[], datetime] = lambda: datetime(2026, 12, 1, 12, tzinfo=UTC)
@@ -131,14 +133,29 @@ class FakeKubernetes:
             return _refuse(409, "the object has been modified")
         if request.method == "DELETE":
             assert body == {"propagationPolicy": "Foreground"}
-            return httpx.Response(200, json=self.objects.pop(key))
-        new = old | {"status": body["status"]} if subresource == "status" else _merged(old, body)
-        stored = self._store(key[0], new)
+            stored = self._delete(key)
+        elif request.method == "PUT" and subresource == "status":
+            stored = self._store(key[0], old | {"status": body["status"]})
+        else:
+            stored = self._store(key[0], _merged(old, body))
         if key[0] == "resourcequotas" and "status" not in stored:
             self._count(stored)
         self.changes += 1
         self.after_change()
         return httpx.Response(200, json=stored)
+
+    def _delete(self, key: Key) -> Manifest:
+        """Together with everything that belongs to it."""
+        gone = self.objects[key]
+        if key[0] in self.held:
+            gone["metadata"]["deletionTimestamp"] = f"{self.clock():%Y-%m-%dT%H:%M:%SZ}"
+            return gone
+        del self.objects[key]
+        for each, manifest in list(self.objects.items()):
+            owners = [owner["uid"] for owner in manifest["metadata"].get("ownerReferences", [])]
+            if gone["metadata"]["uid"] in owners and each in self.objects:
+                self._delete(each)
+        return gone
 
     def _count(self, quota: Manifest) -> None:
         """Kubernetes counts when a quota is new, after that request has been answered, and hardly ever again."""
@@ -156,6 +173,8 @@ class FakeKubernetes:
             }
         if plural == "services":
             new["spec"].setdefault("clusterIP", f"10.43.0.{next(self._numbers)}")
+        if plural == "pods":
+            new.setdefault("status", {"phase": "Pending"})
         new["metadata"].setdefault("uid", f"uid-{next(self._numbers)}")
         new["metadata"].setdefault("creationTimestamp", f"{self.clock():%Y-%m-%dT%H:%M:%SZ}")
         same_order = old is not None and old.get("spec") == new.get("spec")
@@ -193,10 +212,14 @@ def _parse(path: str) -> tuple[str, str, str, str]:
 
 
 def _merged(old: Manifest, change: Manifest) -> Manifest:
+    """What is null in the change is gone afterwards."""
     result = dict(old)
     for key, value in change.items():
-        both = isinstance(value, dict) and isinstance(result.get(key), dict)
-        result[key] = _merged(result[key], value) if both else value
+        before = result.pop(key, None)
+        if isinstance(value, dict):
+            result[key] = _merged(before if isinstance(before, dict) else {}, value)
+        elif value is not None:
+            result[key] = value
     return result
 
 

@@ -73,10 +73,10 @@ class Kubernetes:
         params = {"fieldManager": "-".join([_FIELD_MANAGER, *owners]), "force": "true"}
         return await self._request("PATCH", _path_of(manifest), manifest, "apply-patch+yaml", params)
 
-    async def create(self, manifest: Manifest) -> None:
+    async def create(self, manifest: Manifest) -> Manifest:
         """Fails with ConflictError if there is one."""
-        metadata = manifest["metadata"]
-        await self._request("POST", _path(manifest["apiVersion"], manifest["kind"], metadata["namespace"]), manifest)
+        path = _path(manifest["apiVersion"], manifest["kind"], manifest["metadata"]["namespace"])
+        return await self._request("POST", path, manifest)
 
     async def delete(self, api_version: str, kind: str, namespace: str, name: str) -> None:
         """Begins the deletion. The object stays, and its name is taken, until everything that belongs to it is gone."""
@@ -106,6 +106,10 @@ class Kubernetes:
     async def replace_status(self, manifest: Manifest) -> None:
         """Changes nothing but the status. Fails with ConflictError if the object has changed since it was read."""
         await self._request("PUT", _path_of(manifest) + "/status", manifest)
+
+    async def merge_status(self, manifest: Manifest, change: Manifest) -> None:
+        """Changes some fields of the status, whoever has changed others since the object was read."""
+        await self._request("PATCH", _path_of(manifest) + "/status", {"status": change}, "merge-patch+json")
 
     async def _request(
         self,

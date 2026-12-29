@@ -56,6 +56,32 @@ def test_what_kubernetes_says_is_the_message(status: int, expected: type[Kuberne
     assert caught.value.status == status
 
 
+def test_some_fields_of_a_status_are_changed_whoever_has_changed_others() -> None:
+    asked = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        asked.append((request.method, request.url.path, request.headers["Content-Type"], json.loads(request.content)))
+        return httpx.Response(200, json={})
+
+    metadata = {"namespace": "shop", "name": "orders-0a1b2c3d", "resourceVersion": "7"}
+    archive = {"apiVersion": "dbaas.internal/v1alpha1", "kind": "Archive", "metadata": metadata}
+    asyncio.run(api(handler).merge_status(archive, {"check": {"result": "equal", "message": None}}))
+    path = "/apis/dbaas.internal/v1alpha1/namespaces/shop/archives/orders-0a1b2c3d/status"
+    change = {"status": {"check": {"result": "equal", "message": None}}}
+    assert asked == [("PATCH", path, "application/merge-patch+json", change)]
+
+
+def test_whoever_creates_something_hears_what_it_became() -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        assert (request.method, request.url.path) == ("POST", "/api/v1/namespaces/shop/pods")
+        created = json.loads(request.content)
+        created["metadata"]["uid"] = "uid-7"
+        return httpx.Response(201, json=created)
+
+    pod = {"apiVersion": "v1", "kind": "Pod", "metadata": {"namespace": "shop", "name": "one"}}
+    assert asyncio.run(api(handler).create(pod))["metadata"]["uid"] == "uid-7"
+
+
 def test_a_pod_that_may_not_go_yet_is_not_asked_to_again_and_again() -> None:
     asked = []
 

@@ -248,9 +248,12 @@ def test_whoever_waits_does_not_notice_that_a_server_of_kubernetes_dies(
         kubernetes.broken = {}
 
     kubernetes.order("carts", "redis", "8")
-    kubernetes.after_change = lambda: kubernetes.get("databases", "orders").update(
-        status={"phase": "Ready", "message": "3 of 3 servers ready"}
-    )
+
+    def make_ready() -> None:
+        for name in kubernetes.names("databases"):
+            kubernetes.get("databases", name)["status"] = {"phase": "Ready", "message": "3 of 3 servers ready"}
+
+    kubernetes.after_change = make_ready
     kubernetes.broken = {"GET databases/": status}
     monkeypatch.setattr(asyncio, "sleep", until_the_others_are_asked)
     dbaas(monkeypatch, *command)
