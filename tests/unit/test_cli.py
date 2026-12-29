@@ -117,15 +117,27 @@ def test_backups_shows_what_can_be_restored(
     kubernetes: FakeKubernetes, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     spans = [span("12:00:00", "13:00:01"), span("10:00:00", "11:00:00")]
-    kubernetes.add_archive("orders-0a1b2c3d", ORDERS, spans, message="its database is deleted")
-    kubernetes.add_archive("carts-0a1b2c3d", CARTS, [], message="nothing has arrived")
+    kubernetes.add_archive("orders-0a1b2c3d", ORDERS, spans, message="it is deleted")
+    kubernetes.add_archive("carts-0a1b2c3d", CARTS, [], message="nothing yet")
     dbaas(monkeypatch, "backups")
     assert capsys.readouterr().out.splitlines() == [
-        "ARCHIVE          DATABASE  ENGINE         FROM                  UNTIL                 MESSAGE",
-        "carts-0a1b2c3d   carts     redis 8                                                    nothing has arrived",
-        "orders-0a1b2c3d  orders    postgresql 18  2026-12-01T12:00:00Z  2026-12-01T13:00:01Z  its database is deleted",
+        "ARCHIVE          DATABASE  ENGINE         FROM                  UNTIL                 CHECKED  MESSAGE",
+        "carts-0a1b2c3d   carts     redis 8                                                             nothing yet",
+        "orders-0a1b2c3d  orders    postgresql 18  2026-12-01T12:00:00Z  2026-12-01T13:00:01Z           it is deleted",
         "orders-0a1b2c3d  orders    postgresql 18  2026-12-01T10:00:00Z  2026-12-01T11:00:00Z",
     ]
+
+
+def test_backups_shows_whether_the_last_one_was_any_good(
+    kubernetes: FakeKubernetes, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    for name, result in {"good-0a1b2c3d": "equal", "bad-0a1b2c3d": "failed"}.items():
+        kubernetes.add_archive(name, CARTS, [span("12:00:00", "13:00:00"), span("10:00:00", "11:00:00")])
+        check = {"at": "2026-12-01T12:34:56Z", "backup": "one", "result": result}
+        kubernetes.get("archives", name)["status"]["check"] = check
+    dbaas(monkeypatch, "backups")
+    ends = [line.partition("13:00:00Z")[2].strip() for line in capsys.readouterr().out.splitlines()]
+    assert ends == ["", "failed", "", "2026-12-01T12:34:56Z", ""]
 
 
 @pytest.mark.parametrize("name", ["orders", "orders-0a1b2c3d"])

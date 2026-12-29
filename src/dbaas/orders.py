@@ -133,13 +133,16 @@ def table(databases: Sequence[Manifest]) -> str:
 
 def table_of_archives(archives: Sequence[Manifest]) -> str:
     """A line for every range. Between two of them nothing can be restored."""
-    rows = [["ARCHIVE", "DATABASE", "ENGINE", "FROM", "UNTIL", "MESSAGE"]]
+    rows = [["ARCHIVE", "DATABASE", "ENGINE", "FROM", "UNTIL", "CHECKED", "MESSAGE"]]
     for each in archives:
         spec, status = each["spec"], each.get("status", {})
         name = [each["metadata"]["name"], spec["database"], f"{spec['engine']} {spec['version']}"]
         ranges = [[one["from"], one["until"]] for one in status.get("ranges", [])] or [["", ""]]
-        messages = [status.get("message", "")] + [""] * len(ranges)
-        rows += [[*name, *one, message] for one, message in zip(ranges, messages, strict=False)]
+        check = status.get("check", {})
+        checked = check.get("at", "") if check.get("result", "equal") == "equal" else check["result"]
+        # These two are about the archive, and so they are only in its first line.
+        rows.append([*name, *ranges[0], checked, status.get("message", "")])
+        rows += [[*name, *one, "", ""] for one in ranges[1:]]
     return _aligned(rows)
 
 
