@@ -8,7 +8,7 @@ from unit.fake_kubernetes import FakeKubernetes, KilledError
 from dbaas.archives import Archives
 from dbaas.connection import Access, NoAnswerError
 from dbaas.core.archive import Range
-from dbaas.core.model import DATABASE_LABEL, Manifest
+from dbaas.core.model import DATABASE_LABEL, Manifest, archive_name
 from dbaas.core.postgres_log import LogState, Mark, silence
 from dbaas.core.redis_log import Report
 from dbaas.rounds import Work
@@ -18,7 +18,7 @@ SECONDS, MINUTES, HOURS, DAYS = (timedelta(**{unit: 1}) for unit in ("seconds", 
 
 
 class Primary:
-    """A PostgreSQL that sends its log to the second site, one file after the other."""
+    """A PostgreSQL whose log goes to the second site, one file after the other."""
 
     def __init__(self, site: "Site") -> None:
         self._site = site
@@ -26,24 +26,53 @@ class Primary:
         self.timeline = 1
         self.file = 5
         self.is_empty = True
-        self.archived = 4
+        # Files that are closed and have not been sent, and the last one that has.
+        self.waiting: list[str] = []
+        self.archived = self.name(4)
         self.last_transaction = 700
         self.marks = 0
+        # After how many seconds it closes a file, and with 0 it throws its log away. The operator decides that.
+        self.closes_after = 60
+        self.opened = NOON
         # It has just started, and has not looked at the clock since.
         self.overlooks_the_minute = False
         self.checkpoints = 0
+        # The file that its last checkpoint is in. A replica begins a base backup there.
+        self.checkpoint = self.name(5)
 
     def name(self, file: int) -> str:
         return f"{self.timeline:08X}00000000{file:08X}"
 
     def write(self) -> None:
         self.last_transaction += 1
-        self.is_empty = False
+        if self.is_empty:
+            self.is_empty, self.opened = False, self._site.now
+
+    def write_much(self, files: int) -> None:
+        """So much that this many files are full."""
+        for _ in range(files):
+            self.write()
+            self.close()
+
+    def close(self) -> None:
+        self.waiting.append(self.name(self.file))
+        self.file, self.is_empty = self.file + 1, True
 
     def send(self) -> None:
         """What happens to a file after a minute, if there is anything in it."""
-        if not self.is_empty and not self.overlooks_the_minute:
-            self.archived, self.file, self.is_empty = self.file, self.file + 1, True
+        is_time = self.closes_after and self._site.now - self.opened >= self.closes_after * SECONDS
+        if is_time and not self.is_empty and not self.overlooks_the_minute:
+            self.close()
+        while self.waiting and (self._site.takes_files or not self.closes_after):
+            sent = self.waiting.pop(0)
+            self.archived = "" if sent.endswith(".history") else sent
+            if self.closes_after:
+                self._site.log.add(sent)
+
+    def move(self) -> None:
+        """Another server is the primary now. What the former one had not sent is not its business."""
+        self.timeline += 1
+        self.waiting, self.is_empty, self.opened = [f"{self.timeline:08X}.history"], True, self._site.now
 
     async def look(self, access: Access) -> LogState:
         self._let_in(access)
@@ -51,10 +80,10 @@ class Primary:
         return LogState(
             at=self._site.now,
             transactions=f"{present}:{present}:",
-            archived=self.name(self.archived),
+            archived=self.archived,
             present=self.name(self.file),
-            waiting=0,
-            closes_after=60,
+            waiting=len(self.waiting),
+            closes_after=self.closes_after,
         )
 
     async def leave(self, access: Access) -> Mark:
@@ -68,6 +97,7 @@ class Primary:
     async def order_checkpoint(self, access: Access) -> None:
         self._let_in(access)
         self.checkpoints += 1
+        self.checkpoint = self.name(self.file)
         self.overlooks_the_minute = False
         self.send()
 
@@ -86,6 +116,11 @@ class Site:
         self.kubernetes.get("databases", "orders")["metadata"]["uid"] = "0a1b2c3d-4e5f"
         self._add("secrets", "orders-platform", {"stringData": {"password": "ours"}})
         self._add("clusters", "orders", {"status": {"currentPrimaryTimestamp": f"{NOON.isoformat()}"}})
+        # The second site: whether it answers, whether it takes anything, and the files of the log that it has.
+        self.is_reachable = True
+        self.is_full = False
+        self.operator_sleeps = False
+        self.log: set[str] = set()
         self.primary = Primary(self)
         # What the archivers of a Redis say. The others do not answer.
         self.reports: dict[str, Report] = {}
@@ -95,8 +130,12 @@ class Site:
         metadata = {"namespace": "shop", "name": name, "labels": {DATABASE_LABEL: "orders"}}
         self.kubernetes._store(plural, {"metadata": metadata, **content})
 
+    @property
+    def takes_files(self) -> bool:
+        return self.is_reachable and not self.is_full
+
     def new_archives(self) -> Archives:
-        return Archives(self.kubernetes.api(), self.primary, self._ask, lambda: self.now)
+        return Archives(self.kubernetes.api(), self.primary, self._ask, lambda: self.is_reachable, lambda: self.now)
 
     async def _ask(self, archiver: str) -> Report | None:
         assert archiver in {f"carts-{number}.shop.svc:8080" for number in range(3)}
@@ -124,15 +163,52 @@ class Site:
             if busy:
                 self.primary.write()
             self.round()
-            if (self.now - NOON) % MINUTES < step:
-                self.primary.send()
-            self._finish_base_backups()
+            if not self.operator_sleeps:
+                self.carry_out()
+            if (self.now - NOON) % (5 * MINUTES) < step:
+                self.primary.checkpoint = self.primary.name(self.primary.file)
+            self.primary.send()
+            self.judge_delivery()
+            self.finish_base_backups()
 
-    def _finish_base_backups(self) -> None:
+    def carry_out(self) -> None:
+        """What the operator does when it sees what the archive says."""
+        order = self.kubernetes.objects.get(("databases", "shop", "orders"))
+        if order:
+            status = self.status_of(archive_name("orders", order["metadata"]["uid"]))
+            self.primary.closes_after = {"waits": 3600, "given up": 0}.get(status.get("delivery", ""), 60)
+
+    def move_primary(self) -> None:
+        self.primary.move()
+        self.kubernetes.get("clusters", "orders")["status"] = {"currentPrimaryTimestamp": self.now.isoformat()}
+
+    def judge_delivery(self) -> None:
+        """What CloudNativePG says about it."""
+        cluster = self.kubernetes.objects.get(("clusters", "shop", "orders"))
+        if cluster is None:
+            return
+        works = "False" if self.primary.waiting else "True"
+        before = {each["status"]: each for each in cluster["status"].get("conditions", [])}
+        new = {"type": "ContinuousArchiving", "status": works, "lastTransitionTime": f"{self.now:%Y-%m-%dT%H:%M:%SZ}"}
+        cluster["status"]["conditions"] = [before.get(works, new)]
+
+    def finish_base_backups(self) -> None:
         for name in self.kubernetes.names("backups"):
-            status = {"phase": "completed", "stoppedAt": f"{self.now:%Y-%m-%dT%H:%M:%SZ}", "backupId": name}
-            place = {"beginWal": self.primary.name(self.primary.file), "endLSN": f"0/{self.primary.file:X}000050"}
-            self.kubernetes.get("backups", name).setdefault("status", status | place)
+            backup = self.kubernetes.get("backups", name)
+            if "status" in backup:
+                continue
+            if not self.takes_files:
+                backup["status"] = {"phase": "failed", "error": "no space"}
+                continue
+            if backup["spec"]["target"] == "primary":
+                self.primary.checkpoint = self.primary.name(self.primary.file)
+            backup["status"] = {
+                "phase": "completed",
+                "stoppedAt": f"{self.now:%Y-%m-%dT%H:%M:%SZ}",
+                "backupId": name,
+                "beginWal": self.primary.checkpoint,
+                "endLSN": f"0/{self.primary.file:X}000050",
+            }
 
     @property
     def status(self) -> Manifest:
@@ -145,3 +221,18 @@ class Site:
     def range(self, number: int = 0) -> tuple[datetime, datetime]:
         one = self.status["ranges"][number]
         return datetime.fromisoformat(one["from"]), datetime.fromisoformat(one["until"])
+
+    def missing(self) -> set[str]:
+        """Files of the log that the archive counts on, and that the second site does not have."""
+        needed = set()
+        for span in self.status.get("ranges", []):
+            last = int(span["lsn"].removeprefix("0/"), 16) >> 24
+            for name in self.kubernetes.names("backups"):
+                status = self.kubernetes.get("backups", name)["status"]
+                if status["phase"] != "completed" or int(status["beginWal"][:8], 16) != span["timeline"]:
+                    continue
+                complete = datetime.fromisoformat(status["stoppedAt"]) + 1 * SECONDS
+                if datetime.fromisoformat(span["from"]) <= complete <= datetime.fromisoformat(span["until"]):
+                    first = int(status["beginWal"][8:], 16)
+                    needed |= {f"{status['beginWal'][:8]}{file:016X}" for file in range(first, last + 1)}
+        return needed - self.log

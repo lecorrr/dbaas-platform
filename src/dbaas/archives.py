@@ -9,8 +9,8 @@ from datetime import UTC, datetime
 from typing import Protocol
 
 from dbaas.connection import Access, NoAnswerError
-from dbaas.core import check, postgres_log, redis_log
-from dbaas.core.archive import KIND, Archive, new_archive, parse_archive, status_of
+from dbaas.core import check, delivery, postgres, postgres_log, redis_log
+from dbaas.core.archive import KIND, Archive, Delivery, new_archive, parse_archive, status_of
 from dbaas.core.model import (
     API_VERSION,
     DATABASE_LABEL,
@@ -20,7 +20,6 @@ from dbaas.core.model import (
     parse_database,
     password_in,
 )
-from dbaas.core.postgres import CLUSTER_API_VERSION
 from dbaas.core.postgres_log import ARCHIVE_LABEL, BaseBackup, LogState, Mark
 from dbaas.core.redis import archivers
 from dbaas.core.redis_log import Report
@@ -53,12 +52,18 @@ class _Database:
 
 class Archives:
     def __init__(
-        self, api: Kubernetes, log: PostgresLog, ask: Ask, now: Callable[[], datetime] = lambda: datetime.now(UTC)
+        self,
+        api: Kubernetes,
+        log: PostgresLog,
+        ask: Ask,
+        is_reachable: Callable[[], bool],
+        now: Callable[[], datetime] = lambda: datetime.now(UTC),
     ) -> None:
-        """`ask` asks an archiver of a Redis."""
+        """`ask` asks an archiver of a Redis. `is_reachable` says whether the second site is there."""
         self._api = api
         self._log = log
         self._ask = ask
+        self._is_reachable = is_reachable
         self._now = now
         # By customer and archive. Whoever starts anew leaves a new one.
         self._marks: defaultdict[tuple[str, str], deque[Mark]] = defaultdict(lambda: deque(maxlen=_REMEMBERED))
@@ -67,8 +72,8 @@ class Archives:
         databases, archives, clusters, base_backups = await asyncio.gather(
             self._api.list(API_VERSION, "Database"),
             self._api.list(API_VERSION, KIND),
-            self._api.list(CLUSTER_API_VERSION, "Cluster", labels=DATABASE_LABEL),
-            self._api.list(CLUSTER_API_VERSION, "Backup", labels=ARCHIVE_LABEL),
+            self._api.list(postgres.CLUSTER_API_VERSION, "Cluster", labels=DATABASE_LABEL),
+            self._api.list(postgres.CLUSTER_API_VERSION, "Backup", labels=ARCHIVE_LABEL),
         )
         orders = {}
         for each in databases:
@@ -105,7 +110,7 @@ class Archives:
         else:
             base_backups = [postgres_log.parse_base_backup(each) for each in backup_manifests]
             for each in postgres_log.useless(base_backups, self._now()):
-                await self._api.delete(CLUSTER_API_VERSION, "Backup", archive.customer, each.name)
+                await self._api.delete(postgres.CLUSTER_API_VERSION, "Backup", archive.customer, each.name)
             archive = postgres_log.kept(archive, base_backups)
             if database:
                 archive = await self._follow(archive, base_backups, database)
@@ -134,6 +139,10 @@ class Archives:
         marks = self._marks[archive.customer, archive.name]
         try:
             state = await self._log.look(access)
+            archive = self._decide(archive, state, database.cluster)
+            if archive.delivery in {Delivery.GIVEN_UP, Delivery.RESUMES}:
+                # What is written now gets nowhere.
+                return archive
             if postgres_log.is_mark_due(marks, base_backups, state):
                 marks.append(await self._log.leave(access))
             if postgres_log.is_file_overdue(marks, state):
@@ -142,12 +151,26 @@ class Archives:
             # It is new, or a failover is going on. If that lasts, the archive says how far behind it is.
             log.info("%s/%s: %s", archive.customer, archive.name, error)
             return archive
-        since = database.cluster.get("status", {}).get("currentPrimaryTimestamp")
-        order = since and postgres_log.next_base_backup(
-            archive, base_backups, marks[-1].file, datetime.fromisoformat(since), self._now()
-        )
+        if archive.delivery is Delivery.WORKS:
+            await self._back_up(archive, base_backups, database.cluster, marks[-1].file)
+        mark = postgres_log.last_archived(marks, state)
+        return postgres_log.extended(archive, base_backups, mark, state) if mark else archive
+
+    def _decide(self, before: Archive, state: LogState, cluster: Manifest) -> Archive:
+        fails_since = postgres.log_fails_since(cluster)
+        archive = delivery.decide(before, state, fails_since, is_there=self._is_reachable())
+        if archive.delivery is not before.delivery:
+            log.warning("%s/%s: the delivery of the log: %s", archive.customer, archive.name, archive.delivery)
+        return archive
+
+    async def _back_up(
+        self, archive: Archive, base_backups: Sequence[BaseBackup], cluster: Manifest, file: str
+    ) -> None:
+        """Orders a base backup if it is time for one. The log has got to `file`."""
+        since = cluster.get("status", {}).get("currentPrimaryTimestamp")
+        if not since:
+            return
+        order = postgres_log.next_base_backup(archive, base_backups, file, datetime.fromisoformat(since), self._now())
         if order:
             await self._api.create(order)
             log.info("%s/%s: a base backup is ordered", archive.customer, archive.name)
-        mark = postgres_log.last_archived(marks, state)
-        return postgres_log.extended(archive, base_backups, mark, state) if mark else archive

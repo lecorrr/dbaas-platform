@@ -24,9 +24,10 @@ _SELDOM = 10
 async def _serve() -> None:
     async with kubernetes.from_inside() as api, httpx.AsyncClient(timeout=3) as http:
         to_second_site = Door(api, partial(door.ask, _AUTHORITY))
-        archives, number = Archives(api, marks, partial(reports.ask, http)), count()
+        archives = Archives(api, marks, partial(reports.ask, http), lambda: to_second_site.is_open)
         in_pod = InPod(files("dbaas").joinpath("check.sh").read_text(), os.environ["ARCHIVER_IMAGE"])
         checks = Checks(api, contents.read, lambda: to_second_site.is_open, in_pod, Clock())
+        number = count()
 
         async def one_round(work: Work) -> None:
             work.start("the door", to_second_site.look)
