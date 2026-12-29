@@ -16,6 +16,7 @@ from dbaas_archiver.server import State
 from dbaas_archiver.store import StoreError
 
 NOON = datetime(2026, 12, 1, 12, tzinfo=UTC)
+SECOND = timedelta(seconds=1)
 ARCHIVE, SERVER = "carts-0a1b2c3d", "carts-1"
 
 
@@ -225,3 +226,16 @@ class Pod:
         self.redis.now += timedelta(seconds=seconds)
         self.archiver.round()
         self.uploads.work()
+
+
+def writes_until(pod: Pod, moment: datetime) -> int:
+    """How many were confirmed until the end of that second."""
+    return sum(each.replace(microsecond=0) <= moment for each in pod.redis.confirmed)
+
+
+def assert_everything_delivered_can_be_restored(pod: Pod) -> None:
+    for each in pod.archiver.delivered:
+        moment = each.first
+        while moment <= each.last:
+            assert pod.store.restored(moment) == writes_until(pod, moment), f"{moment} of {each}"
+            moment += SECOND
