@@ -1,0 +1,20 @@
+# Nothing runs with these rights. When all servers were lost and Kubernetes is back, a person asks for a token that is
+# good for an hour, and src/dbaas/disaster_recovery.py orders every database once more.
+apiVersion: v1
+kind: ServiceAccount
+metadata: {name: disaster-recovery, namespace: dbaas-system}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata: {name: dbaas-disaster-recovery}
+rules:
+  - {apiGroups: [dbaas.internal], resources: [databases], verbs: [create, delete, get, list, patch]}
+  - {apiGroups: [dbaas.internal], resources: [archives], verbs: [get]}
+  # The passwords go from the old database to the new one.
+  - {apiGroups: [""], resources: [secrets], verbs: [patch]}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata: {name: dbaas-disaster-recovery}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: dbaas-disaster-recovery}
+subjects: [{kind: ServiceAccount, name: disaster-recovery, namespace: dbaas-system}]

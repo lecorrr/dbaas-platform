@@ -133,6 +133,9 @@ class FakeKubernetes:
             return _refuse(409, "the object has been modified")
         if request.method == "DELETE":
             assert body == {"propagationPolicy": "Foreground"}
+            if old.get("spec", {}).get("deletionProtection"):
+                # As deploy/platform/databases.yaml says.
+                return _refuse(403, f"database {key[2]} is protected")
             stored = self._delete(key)
         elif request.method == "PUT" and subresource == "status":
             stored = self._store(key[0], old | {"status": body["status"]})

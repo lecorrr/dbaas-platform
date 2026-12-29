@@ -197,14 +197,19 @@ def from_kubeconfig(path: Path) -> tuple[Kubernetes, str]:
         raise ConfigError(f"{path}: {error.strerror}") from error
     except (yaml.YAMLError, StopIteration, KeyError, TypeError, ValueError) as error:
         raise ConfigError(f"{path} is not a customer's kubeconfig: {type(error).__name__} {error}") from error
+    servers = list(dict.fromkeys(cluster["server"] for cluster in clusters))
+    return with_token(servers, "\n".join(authorities), token), namespace
+
+
+def with_token(servers: Sequence[str], authority: str, token: str) -> Kubernetes:
     http = httpx.AsyncClient(
         headers={"Authorization": f"Bearer {token}"},
-        verify=ssl.create_default_context(cadata="\n".join(authorities)),
+        verify=ssl.create_default_context(cadata=authority),
         timeout=_TIMEOUT,
         # The servers are on a network of this computer, whatever proxy the shell has for the rest of the world.
         trust_env=False,
     )
-    return Kubernetes(http, list(dict.fromkeys(cluster["server"] for cluster in clusters))), namespace
+    return Kubernetes(http, servers)
 
 
 def _named(entries: Iterable[Mapping[str, Any]], name: str) -> Mapping[str, Any]:
