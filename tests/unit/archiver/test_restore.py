@@ -6,10 +6,11 @@ from pathlib import Path
 from typing import BinaryIO
 
 import pytest
-from unit.archiver.fakes import ARCHIVE, NOON, FakeStore, Pod, replayed
+from unit.archiver.fakes import ARCHIVE, NOON, FakeStore, Pod, replayed, snapshot
 
 from dbaas_archiver import aof, restore
 from dbaas_archiver.fetching import NothingThereError
+from dbaas_archiver.layout import Folder
 from dbaas_archiver.store import StoreError
 
 SECOND = timedelta(seconds=1)
@@ -89,6 +90,18 @@ def test_what_is_not_there_is_an_error(data: Path, moment: datetime | None, mess
         restore.fetch(FakeStore(), ARCHIVE, moment, data)
     assert str(caught.value) == message
     assert list(data.iterdir()) == []
+
+
+@pytest.mark.parametrize("left", range(1, 16))
+def test_a_log_does_not_end_within_a_time(data: Path, left: int) -> None:
+    """Redis' own tool calls such a log valid, and then Redis appends the next write to that line."""
+    writes, half = b"#TS:1796126400\r\n1\n", b"#TS:1796126401\r\n"[:left]
+    store, folder = FakeStore(), Folder(ARCHIVE, "a-session")
+    store.contents[folder.base(NOON)] = snapshot(NOON, 0)
+    store.contents[folder.piece(0, len(writes), NOON)] = gzip.compress(writes)
+    store.contents[folder.piece(len(writes), len(writes + half), None)] = gzip.compress(half)
+    restore.fetch(store, ARCHIVE, None, data)
+    assert (data / "restored" / "appendonly.aof.1.incr.aof").read_bytes() == writes
 
 
 def test_a_piece_that_is_too_short_is_an_error(pod: Pod, data: Path) -> None:

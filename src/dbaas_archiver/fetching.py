@@ -39,8 +39,9 @@ def fetch_files(source: Source, session: Session, folder: Path, moment: datetime
     folder.mkdir()
     with (folder / BASE).open("wb") as base:
         notes = source.fetch(session.base, base)
-    with (folder / LOG).open("wb") as log:
+    with (folder / LOG).open("w+b") as log:
         _fetch_log(source, session.pieces, moment, log)
+        _drop_half_a_time(log)
     (folder / MANIFEST).write_text(f"file {BASE} seq 1 type b\nfile {LOG} seq 1 type i\n")
     return notes
 
@@ -53,6 +54,18 @@ def _fetch_log(source: Source, pieces: Sequence[Piece], moment: datetime | None,
                     # Nobody has written between the base and that second.
                     return
                 file.write(content)
+
+
+def _drop_half_a_time(log: BinaryIO) -> None:
+    """The last piece may end anywhere. A write that is cut off is noticed by Redis' own tool, but a time is not.
+
+    Redis would append the next write to that line, and could not read its log any more after that.
+    """
+    size = log.tell()
+    log.seek(max(0, size - 32))
+    last_line = log.read().rpartition(b"\n")[-1]
+    if last_line.startswith(b"#"):
+        log.truncate(size - len(last_line))
 
 
 def _content(source: Source, piece: Piece) -> bytes:
