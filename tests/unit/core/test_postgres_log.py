@@ -40,7 +40,9 @@ def mark(at: timedelta, number: int = 7, *, timeline: int = 3, silence: str = ""
 
 def log(at: timedelta, number: int = 7, *, transactions: str = "900:900:", closes_after: int = 60) -> LogState:
     """The last file that has arrived is `number`, and PostgreSQL writes the one after it."""
-    return LogState(NOON + at, transactions, file(number), file(number + 1), 0, closes_after)
+    return LogState(
+        NOON + at, transactions, file(number), file(number + 1), 0, closes_after, replicated=f"0/{number + 1:X}000028"
+    )
 
 
 def base_backup(at: timedelta, number: int = 7, *, timeline: int = 3) -> BaseBackup:
@@ -66,6 +68,20 @@ def test_a_mark_has_arrived_with_the_file_that_it_is_in() -> None:
     assert last_archived(marks, log(5 * MINUTE, 7)) == marks[0]
     assert last_archived(marks, log(5 * MINUTE, 8)) == marks[2]
     assert last_archived(marks, replace(log(5 * MINUTE), archived="")) is None
+
+
+def test_a_mark_that_no_replica_has_may_be_gone_after_a_failover() -> None:
+    """The next primary writes something else at that place in the log. It may be hours before that is reached."""
+    marks = [mark(1 * MINUTE, 0x0F), mark(2 * MINUTE, 0x10)]
+    for replicated, expected in {
+        "": None,
+        "0/F00005F": None,
+        "0/F000060": marks[0],
+        "0/10000028": marks[0],
+        "0/10000060": marks[1],
+        "1/0": marks[1],
+    }.items():
+        assert last_archived(marks, replace(log(5 * MINUTE, 0x10), replicated=replicated)) == expected
 
 
 def test_a_file_of_the_new_primary_does_not_say_that_the_old_one_had_sent_everything() -> None:

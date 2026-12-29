@@ -31,6 +31,7 @@ class Primary:
         self.archived = self.name(4)
         self.last_transaction = 700
         self.marks = 0
+        self.has_replicas = True
         # After how many seconds it closes a file, and with 0 it throws its log away. The operator decides that.
         self.closes_after = 60
         self.opened = NOON
@@ -84,6 +85,7 @@ class Primary:
             present=self.name(self.file),
             waiting=len(self.waiting),
             closes_after=self.closes_after,
+            replicated=f"0/{self.file:X}000070" if self.has_replicas else "",
         )
 
     async def leave(self, access: Access) -> Mark:

@@ -20,7 +20,12 @@ SELECT statement_timestamp(), pg_catalog.pg_current_snapshot()::text,
        coalesce(substring(last_archived_wal FROM '^([0-9A-F]{24})(?:[.][0-9A-F]{8}[.]backup)?$'), ''),
        pg_catalog.pg_walfile_name(pg_catalog.pg_current_wal_lsn()),
        (SELECT count(*) FROM pg_catalog.pg_ls_archive_statusdir() WHERE name LIKE '%.ready'),
-       (SELECT setting::int FROM pg_catalog.pg_settings WHERE name = 'archive_timeout')
+       (SELECT setting::int FROM pg_catalog.pg_settings WHERE name = 'archive_timeout'),
+       CASE pg_catalog.current_setting('synchronous_standby_names')
+           WHEN '' THEN pg_catalog.pg_current_wal_flush_lsn()::text
+           ELSE (SELECT coalesce(max(flush_lsn)::text, '') FROM pg_catalog.pg_stat_replication
+                 WHERE sync_state IN ('sync', 'quorum'))
+       END
 FROM pg_catalog.pg_stat_archiver
 """
 _MARK = """

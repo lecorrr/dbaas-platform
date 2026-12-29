@@ -67,6 +67,19 @@ def test_a_postgresql_that_was_restarted_is_reminded_to_close_its_files(site: Si
     assert site.primary.checkpoints == 1
 
 
+def test_while_a_primary_is_alone_nothing_new_can_be_restored(site: Site) -> None:
+    """It sends its log all the same. But when it is lost, too, a replica goes on from where it was left behind."""
+    site.pass_time(5 * MINUTES, busy=True)
+    before, archived = site.range(), site.primary.archived
+    site.primary.has_replicas = False
+    site.pass_time(3 * MINUTES, busy=True)
+    assert site.primary.archived > archived
+    assert site.range() == before
+    site.primary.has_replicas = True
+    site.pass_time(10 * SECONDS)
+    assert site.now - site.range()[1] <= 80 * SECONDS
+
+
 def test_an_archive_that_gets_nothing_any_more_says_so(site: Site) -> None:
     site.pass_time(5 * MINUTES)
     site.primary.answers = False

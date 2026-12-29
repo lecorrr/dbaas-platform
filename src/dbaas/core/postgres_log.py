@@ -57,6 +57,9 @@ class LogState:
     waiting: int
     # After how many seconds it closes a file that is not full. With 0 it leaves it open.
     closes_after: int
+    # Up to where a replica has it, too. Empty if none is there just now. If the database shall have none, it is how far
+    # the primary itself has got.
+    replicated: str
 
     @property
     def is_thrown_away(self) -> bool:
@@ -90,9 +93,17 @@ def silence(before: str, number: int) -> str:
 
 
 def last_archived(marks: Sequence[Mark], log: LogState) -> Mark | None:
-    """Our newest mark at the second site. What the present primary has sent says nothing about the one before it."""
+    """Our newest mark at the second site. What the present primary has sent says nothing about the one before it.
+
+    A primary without replicas confirms nothing, but it goes on sending its log. If it is lost then, the next one has
+    never heard of these marks.
+    """
     there = [
-        mark for mark in marks if timeline_of(mark.file) == timeline_of(log.archived) and mark.file <= log.archived
+        mark
+        for mark in marks
+        if timeline_of(mark.file) == timeline_of(log.archived)
+        and mark.file <= log.archived
+        and _place(mark.lsn) <= _place(log.replicated)
     ]
     return max(there, key=lambda mark: mark.at, default=None)
 
@@ -254,9 +265,15 @@ def timeline_of(file: str) -> int:
     return int(file[:8] or "0", 16)
 
 
+def _place(lsn: str) -> tuple[int, int]:
+    """PostgreSQL writes a place in the log as two hexadecimal numbers."""
+    high, _, low = lsn.partition("/")
+    return int(high or "0", 16), int(low or "0", 16)
+
+
 def _file_at(lsn: str, timeline: int) -> str:
-    """PostgreSQL writes a place in the log as two hexadecimal numbers. A file has 16 MiB."""
-    high, low = (int(part, 16) for part in lsn.split("/"))
+    """A file has 16 MiB."""
+    high, low = _place(lsn)
     return f"{timeline:08X}{high:08X}{low >> 24:08X}"
 
 
