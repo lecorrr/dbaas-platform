@@ -175,7 +175,7 @@ class Pod:
     address: str = ""
     # It says that it is ready, and the primary does not know it.
     lost: bool = False
-    # Why it does not begin, in the words of a program that runs before its servers.
+    # Why it does not begin, in the words of one of its programs.
     failure: str = ""
 
 
@@ -204,10 +204,10 @@ def parse_pod(manifest: Mapping[str, Any]) -> Pod:
 
 
 def _failure(status: Mapping[str, Any]) -> str:
-    for each in status.get("initContainerStatuses", []):
-        ended = each["state"].get("terminated") or each["lastState"].get("terminated") or {}
-        if ended.get("exitCode"):
-            return str(ended.get("message", ""))
+    for each in (*status.get("initContainerStatuses", []), *status.get("containerStatuses", [])):
+        ended = each["state"].get("terminated") or each.get("lastState", {}).get("terminated") or {}
+        if ended.get("exitCode") and "message" in ended:
+            return str(ended["message"])
     return ""
 
 

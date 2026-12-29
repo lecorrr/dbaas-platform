@@ -62,11 +62,26 @@ start() {
   exec redis-server /run/redis/redis.conf
 }
 
+# The tool would cut off everything from the first mistake on, wherever that is. After a write that is only cut off comes
+# nothing more. Every second in which somebody has written begins with its time, so another time means that writes would
+# be lost, and nobody would know.
+refuse_what_is_damaged() {
+  rest=$(printf '%s\n' "$found" | sed -n 's/^AOF analyzed: .*, diff=\([1-9][0-9]*\)$/\1/p')
+  if [ -z "$rest" ] || tail -c "$rest" /data/restored/appendonly.aof.1.incr.aof | grep -qaE '^#TS:[0-9]'; then
+    echo "the backup is damaged, and Redis can read only a part of it" | tee /dev/termination-log
+    exit 1
+  fi
+}
+
 # What src/dbaas_archiver/restore.py has fetched. Its log may end within a write, and it goes on after the wanted second.
 # Redis has a tool that cuts off both. This can stop anywhere and be done again.
 put_restored_in_place() {
   manifest=/data/restored/appendonly.aof.manifest
-  echo y | redis-check-aof --fix "$manifest"
+  if ! found=$(redis-check-aof "$manifest" </dev/null); then
+    printf '%s\n' "$found"
+    refuse_what_is_damaged
+    echo y | redis-check-aof --fix "$manifest"
+  fi
   if [ -e /data/restored/until ]; then
     redis-check-aof --truncate-to-timestamp "$(cat /data/restored/until)" "$manifest" </dev/null
     rm /data/restored/until

@@ -4,11 +4,15 @@ import os
 import subprocess
 from collections.abc import Callable
 from dataclasses import dataclass, field
+from datetime import timedelta
 from importlib.resources import files
 from pathlib import Path
 
+from unit.archiver.fakes import NOON
+
 ADDRESSES = ("10.0.0.1", "10.0.0.2", "10.0.0.3")
 FIRST, SECOND, THIRD = ADDRESSES
+LATER = NOON + timedelta(seconds=5)
 
 PRIMARY = "role:master\r\n"
 
@@ -43,9 +47,13 @@ slept=$(($(cat "$ANSWERS/slept") + 1))
 echo "$slept" >"$ANSWERS/slept"
 [ "$slept" -lt "$LOOKS" ] || kill -TERM $PPID
 """
+# It has nothing to say about a log that is whole. The rest of its real answer does not matter here.
 CHECK_AOF = """#!/bin/sh
 read -r answer
 echo "$* ($answer)" >>"$ANSWERS/checks"
+[ $# -eq 1 ] && [ -s "$ANSWERS/complaint" ] || exit 0
+cat "$ANSWERS/complaint"
+exit 1
 """
 SHOW_CONFIG = """#!/bin/sh
 echo "== started with"
@@ -70,6 +78,8 @@ class Server:
     prepare: Callable[[Path], None] = lambda _: None
     # What Sentinel wrote down before it was stopped.
     remembered: str = ""
+    # What redis-check-aof says about a restored log.
+    complaint: str = ""
 
     def run(self, script: str) -> str:
         for folder in ("platform", "secrets", "data", "run/redis", "bin", "answers"):
@@ -96,6 +106,7 @@ class Server:
             (self.root / "answers" / f"127.0.0.1-6379-client.{number}").write_text(clients)
         (self.root / "answers" / "127.0.0.1-6379-shutdown").write_text("(Redis stops)\r\n")
         (self.root / "answers" / "slept").write_text("0")
+        (self.root / "answers" / "complaint").write_text(self.complaint)
         programs = {
             "redis-check-aof": CHECK_AOF,
             "redis-cli": REDIS_CLI,
@@ -118,6 +129,7 @@ class Server:
         result = subprocess.run(command, env=environment, capture_output=True, text=True, timeout=20, check=False)
         self.code = result.returncode
         self.settings, self.checks = self._written("settings"), self._written("checks")
+        self.last_words = self._written("last-words")
         return result.stdout
 
     def _written(self, name: str) -> list[str]:
@@ -127,7 +139,7 @@ class Server:
     def _moved(self, script: str) -> str:
         for folder in ("/platform/", "/secrets/", "/data/", "/run/redis/"):
             script = script.replace(folder, f"{self.root}{folder}")
-        return script
+        return script.replace("/dev/termination-log", f"{self.root}/answers/last-words")
 
 
 def all_name(primary: str) -> dict[str, str]:

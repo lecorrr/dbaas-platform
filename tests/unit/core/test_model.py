@@ -170,6 +170,17 @@ def test_a_pod_says_why_it_cannot_begin(state: Manifest, last_state: Manifest, f
     assert parse_pod(pod_manifest(status=status)).failure == failure
 
 
+def test_a_server_that_refuses_to_start_says_why() -> None:
+    damaged = {"terminated": {"exitCode": 1, "message": "the backup is damaged"}}
+    fine = {"state": {"terminated": {"exitCode": 0}}, "lastState": {}}
+    silent = {"state": {"waiting": {}}, "lastState": {"terminated": {"exitCode": 137}}}
+    status = {
+        "initContainerStatuses": [fine],
+        "containerStatuses": [silent, {"state": {"waiting": {}}, "lastState": damaged}],
+    }
+    assert parse_pod(pod_manifest(status=status)).failure == "the backup is damaged"
+
+
 def test_every_part_of_a_database_goes_away_with_it() -> None:
     assert part_of(database(), "v1", "Service", "carts-rw") == {
         "apiVersion": "v1",

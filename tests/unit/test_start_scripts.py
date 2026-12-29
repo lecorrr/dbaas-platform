@@ -11,6 +11,7 @@ from unit.archiver.fakes import ARCHIVE, NOON, FakeStore, snapshot
 from unit.server_on_fakes import (
     FIRST,
     IN_SYNC,
+    LATER,
     LOST_ITS_PRIMARY,
     PRIMARY,
     RESTARTED_WITHOUT_PRIMARY,
@@ -61,23 +62,42 @@ def test_an_empty_disk_never_becomes_the_primary_of_a_database_that_was_in_use(s
 def restore_until(moment: datetime | None) -> Callable[[Path], None]:
     """What the program that runs before Redis puts on the disk."""
     store, folder = FakeStore(), Folder(ARCHIVE, "a-session")
-    log = f"#TS:{NOON.timestamp():.0f}\n4\n".encode()
+    log = f"#TS:{NOON.timestamp():.0f}\n4\n#TS:{NOON.timestamp() + 1:.0f}\n5\n".encode()
     store.contents[folder.base(NOON)] = snapshot(NOON, 3)
     store.contents[folder.piece(0, len(log), NOON + timedelta(seconds=9))] = gzip.compress(log)
     return partial(fetch, store, ARCHIVE, moment)
 
 
+def complaint(rest: int, reason: str) -> str:
+    return f"""\
+AOF analyzed: filename=appendonly.aof.1.base.rdb, size=89, ok_up_to=89, ok_up_to_line=1, diff=0
+0x              e2: {reason}
+AOF analyzed: filename=appendonly.aof.1.incr.aof, size=36, ok_up_to={36 - rest}, ok_up_to_line=3, diff={rest}
+AOF appendonly.aof.1.incr.aof is not valid. Use the --fix option to try fixing it.
+"""
+
+
+HALF_A_WRITE, DAMAGED = (
+    complaint(2, "Expected to read 9 bytes, got 4 bytes"),
+    complaint(20, "Expected \\r\\n, got: 580a"),
+)
+
+
 @pytest.mark.parametrize(
-    ("moment", "checks"),
+    ("moment", "complaint", "checks"),
     [
-        (None, ["--fix MANIFEST (y)"]),
-        # The end of a log may be a part of a write. With that, the other check would refuse the log.
-        (NOON + timedelta(seconds=5), ["--fix MANIFEST (y)", "--truncate-to-timestamp 1796126405 MANIFEST ()"]),
+        (None, "", ["MANIFEST ()"]),
+        (None, HALF_A_WRITE, ["MANIFEST ()", "--fix MANIFEST (y)"]),
+        (LATER, "", ["MANIFEST ()", "--truncate-to-timestamp 1796126405 MANIFEST ()"]),
+        # With a part of a write at its end, the last check would refuse the log.
+        (LATER, HALF_A_WRITE, ["MANIFEST ()", "--fix MANIFEST (y)", "--truncate-to-timestamp 1796126405 MANIFEST ()"]),
     ],
 )
-def test_a_restored_log_ends_at_the_wanted_second(server: Server, moment: datetime | None, checks: list[str]) -> None:
+def test_a_restored_log_ends_at_the_wanted_second(
+    server: Server, moment: datetime | None, complaint: str, checks: list[str]
+) -> None:
     server.sentinels, server.initialised, server.has_data = all_name(FIRST), False, False
-    server.prepare = restore_until(moment)
+    server.prepare, server.complaint = restore_until(moment), complaint
     config = server.run("redis.sh")
     assert [each.replace("/data/restored/appendonly.aof.manifest", "MANIFEST") for each in server.checks] == checks
     assert "== started with" in config
@@ -86,6 +106,20 @@ def test_a_restored_log_ends_at_the_wanted_second(server: Server, moment: dateti
     assert place.name == "appendonlydir"
     assert find(place).log == {1: "appendonly.aof.1.incr.aof"}
     assert len(list(place.iterdir())) == 3
+
+
+@pytest.mark.parametrize("complaint", [DAMAGED, "RDB preamble of AOF file is not sane, aborting.\n"])
+def test_a_restored_log_that_is_damaged_is_not_cut_off_there(server: Server, complaint: str) -> None:
+    """It would be a database without its last hours, and nobody would know."""
+    server.sentinels, server.initialised, server.has_data = all_name(FIRST), False, False
+    server.prepare, server.complaint = restore_until(LATER), complaint
+    said = server.run("redis.sh")
+    assert server.code != 0
+    assert "== started with" not in said
+    assert complaint in said
+    assert server.last_words == ["the backup is damaged, and Redis can read only a part of it"]
+    assert len(server.checks) == 1
+    assert (server.root / "data" / "restored").exists()
 
 
 @pytest.mark.parametrize("other", [PRIMARY, IN_SYNC, LOST_ITS_PRIMARY])
