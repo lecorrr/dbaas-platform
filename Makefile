@@ -1,5 +1,5 @@
 .DEFAULT_GOAL := help
-.PHONY: help up status drill stop purge check lint test mutants
+.PHONY: help up status drill stop purge check lint test mutants test-lab
 
 # A global PYTHONPATH, such as the one a sourced ROS 2 setup sets, would put its packages and pytest plugins ahead of
 # the virtual environment's.
@@ -18,6 +18,7 @@ help:
 	@echo "purge               delete everything: servers, databases, images, keys"
 	@echo
 	@echo "check               lint, test, and look whether the tests notice faults that are made on purpose"
+	@echo "test-lab            ask the running lab"
 
 up status stop purge:
 	$(RUN) dbaas-lab $@
@@ -44,3 +45,6 @@ mutants:
 	$(RUN) mutmut run
 	$(RUN) mutmut export-cicd-stats
 	$(RUN) python tests/mutants.py 0.99
+
+test-lab:
+	$(RUN) pytest tests/lab
