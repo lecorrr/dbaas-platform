@@ -1,9 +1,10 @@
 """One look at everything."""
 
 from collections.abc import Sequence
+from datetime import UTC, datetime
 
 from dbaas.orders import table
-from dbaas_lab import servers
+from dbaas_lab import servers, snapshots
 from dbaas_lab.shell import run
 
 
@@ -20,6 +21,7 @@ def status() -> None:
     for each in servers.read("deployments", "--all-namespaces")["items"]:
         works, wanted = each["status"].get("readyReplicas", 0), each["spec"]["replicas"]
         print(f"{each['metadata']['name']:<24}  {works} of {wanted}")
+    print(f"\ncopies of what Kubernetes knows: {snapshots.in_words(datetime.now(UTC))}")
     databases = servers.read("databases", "--all-namespaces")["items"]
     for customer in sorted({each["metadata"]["namespace"] for each in databases}):
         print(f"\n{customer}")

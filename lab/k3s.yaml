@@ -6,7 +6,14 @@ secrets-encryption: true
 disable: [traefik, servicelb, metrics-server]
 disable-cloud-controller: true
 disable-helm-controller: true
-etcd-disable-snapshots: true
+
+# All that Kubernetes knows is in etcd: the orders, the passwords, who may do what. Every five minutes one of the
+# servers sends a copy to the second site. compose.yaml says which one when, so one dead server makes that ten minutes.
+# Where the copies go is in a Secret that "make up" writes. On its own disk a server keeps two.
+etcd-s3: true
+etcd-s3-config-secret: snapshots
+etcd-snapshot-compress: true
+etcd-snapshot-retention: 2
 
 # When the leading etcd dies, the others elect another one, and until then nothing in Kubernetes can change. K3s allows
 # for slow disks, and that takes 5 to 10 seconds. These are etcd's own defaults, with 1 to 2 seconds.

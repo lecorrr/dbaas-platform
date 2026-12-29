@@ -15,7 +15,7 @@ from pathlib import Path
 from typing import Any
 
 from dbaas.core.model import DATABASE_LABEL
-from dbaas_lab import certificates, customers, images, second_site, servers
+from dbaas_lab import certificates, customers, images, second_site, servers, snapshots
 from dbaas_lab.shell import ROOT, LabError, run, wait_until
 
 # The first one that can hand over an image for one kind of processor only.
@@ -125,6 +125,7 @@ def _wait_for_boundaries() -> None:
 def _invite_customers() -> None:
     """Before the platform comes, because it writes there from the first moment."""
     second_site.furnish(second_site.PLATFORM)
+    snapshots.prepare()
     authority = {"ca.crt": second_site.credentials(second_site.PLATFORM)["ca.crt"]}
     metadata = {"namespace": "dbaas-system", "name": "second-site"}
     servers.apply({"apiVersion": "v1", "kind": "ConfigMap", "metadata": metadata, "data": authority})
