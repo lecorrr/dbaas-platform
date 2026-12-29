@@ -1,5 +1,5 @@
 .DEFAULT_GOAL := help
-.PHONY: help up status stop purge check lint test mutants
+.PHONY: help up status drill stop purge check lint test mutants
 
 # A global PYTHONPATH, such as the one a sourced ROS 2 setup sets, would put its packages and pytest plugins ahead of
 # the virtual environment's.
@@ -12,6 +12,8 @@ SCRIPTS := lab/server.sh src/dbaas/pod/redis.sh src/dbaas/pod/sentinel.sh src/db
 help:
 	@echo "up                  build the lab, start it, or bring it up to date"
 	@echo "status              one look at everything"
+	@echo "drill               the list of drills"
+	@echo "drill NAME=...      break something while customers write, and count what is lost"
 	@echo "stop                stop everything, which gives the memory back; the databases stay"
 	@echo "purge               delete everything: servers, databases, images, keys"
 	@echo
@@ -19,6 +21,9 @@ help:
 
 up status stop purge:
 	$(RUN) dbaas-lab $@
+
+drill:
+	$(RUN) dbaas-lab drill $(NAME)
 
 check: lint test mutants
 

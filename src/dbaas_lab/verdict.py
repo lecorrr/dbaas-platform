@@ -1,6 +1,6 @@
 """What a drill has shown: how long nobody could write, and which writes are gone."""
 
-from collections.abc import Iterable, Set
+from collections.abc import Iterable, Mapping, Set
 from dataclasses import dataclass
 from itertools import pairwise
 
@@ -40,3 +40,19 @@ def verdict(notes: Iterable[Note], found: Set[str]) -> Verdict:
         ok=len(ok),
         ok_lost=len(ok - found),
     )
+
+
+def in_words(verdicts: Mapping[str, Verdict]) -> str:
+    """What a drill has shown for each engine."""
+    lines = []
+    for engine, each in verdicts.items():
+        lines += [
+            "",
+            engine,
+            f"  nobody could write for {each.nobody_could_write_s:.1f} s",
+            f"  {each.confirmed_lost} of {each.confirmed:,} confirmed writes are lost",
+        ]
+        if each.ok > each.confirmed:
+            unconfirmed, lost = each.ok - each.confirmed, each.ok_lost - each.confirmed_lost
+            lines.append(f"  {lost} of {unconfirmed:,} writes are lost that had an OK, but no second server")
+    return "\n".join(lines)

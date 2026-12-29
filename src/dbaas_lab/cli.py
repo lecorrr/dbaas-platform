@@ -5,9 +5,11 @@ import shutil
 import sys
 
 from dbaas_lab import images, servers
+from dbaas_lab.drills import DRILLS, drill
 from dbaas_lab.shell import LabError
 from dbaas_lab.status import status
 from dbaas_lab.up import up
+from dbaas_lab.verdict import in_words
 
 
 def main() -> None:
@@ -20,11 +22,27 @@ def main() -> None:
         ("purge", "delete the servers with everything on them, our images and the keys"),
     ):
         commands.add_parser(name, help=text)
+    drills = commands.add_parser("drill", help="break something while customers write, and count what is lost")
+    drills.add_argument("name", nargs="?", choices=DRILLS, help="without a name: the list")
     arguments = parser.parse_args()
     try:
-        {"up": up, "status": status, "stop": servers.stop, "purge": _purge}[arguments.command]()
+        if arguments.command == "drill":
+            _drill(arguments.name)
+        else:
+            {"up": up, "status": status, "stop": servers.stop, "purge": _purge}[arguments.command]()
     except LabError as error:
         sys.exit(f"dbaas-lab: {error}")
+
+
+def _drill(name: str | None) -> None:
+    if name is None:
+        for each, this in DRILLS.items():
+            print(f"{each:<16}{this.text}")
+        return
+    results = drill(name)
+    print(in_words(results))
+    if any(result.confirmed_lost for result in results.values()):
+        sys.exit("dbaas-lab: confirmed writes are lost")
 
 
 def _purge() -> None:
