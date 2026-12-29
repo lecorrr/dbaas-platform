@@ -21,7 +21,7 @@ metadata: {name: dbaas-backups}
 rules:
   - {apiGroups: [dbaas.internal], resources: [databases], verbs: [list]}
   - {apiGroups: [dbaas.internal], resources: [archives], verbs: [create, delete, list]}
-  - {apiGroups: [dbaas.internal], resources: [archives/status], verbs: [update]}
+  - {apiGroups: [dbaas.internal], resources: [archives/status], verbs: [patch, update]}
   - {apiGroups: [postgresql.cnpg.io], resources: [clusters], verbs: [list]}
   - {apiGroups: [postgresql.cnpg.io], resources: [backups], verbs: [create, delete, list]}
 ---
@@ -30,8 +30,19 @@ apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole
 metadata: {name: dbaas-backups-of-a-customer}
 rules:
-  # The password with which it asks a PostgreSQL about its log.
-  - {apiGroups: [""], resources: [secrets], verbs: [get]}
+  # The password with which it asks a PostgreSQL about its log, and one for each PostgreSQL that it restores.
+  - {apiGroups: [""], resources: [secrets], verbs: [create, get]}
+  # What it restores backups into, to compare them.
+  - {apiGroups: [""], resources: [pods], verbs: [create, delete, get, list]}
+  - {apiGroups: [postgresql.cnpg.io], resources: [clusters], verbs: [create, delete, get]}
+---
+# For what it restores. When there is not enough room for everybody, a check goes first, and it never takes the room of
+# somebody else.
+apiVersion: scheduling.k8s.io/v1
+kind: PriorityClass
+metadata: {name: dbaas-check}
+value: -1000
+preemptionPolicy: Never
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRoleBinding
@@ -63,6 +74,8 @@ spec:
           env:
             - {name: KUBERNETES_SERVICE_HOST, valueFrom: {fieldRef: {fieldPath: status.hostIP}}}
             - {name: KUBERNETES_SERVICE_PORT, value: "6443"}
+            # Fetches what a Redis is restored from.
+            - {name: ARCHIVER_IMAGE, value: "dbaas-platform/archiver:0.1.0"}
           resources:
             requests: {cpu: 50m, memory: 96Mi}
             limits: {memory: 96Mi}

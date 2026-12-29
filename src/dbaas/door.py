@@ -39,22 +39,24 @@ class Door:
         self._ask = ask
         self._now = now
         self._answers_since: float | None = None
+        # When somebody has looked last.
+        self.is_open = False
 
     async def look(self) -> None:
         endpoints = await self._api.get(*SLICE)
         (endpoint,), (port,) = endpoints["endpoints"], endpoints["ports"]
-        is_open: bool = endpoint["conditions"]["ready"]
+        self.is_open = endpoint["conditions"]["ready"]
         try:
             await self._ask(f"https://{endpoint['addresses'][0]}:{port['port']}")
         except NoAnswerError as error:
             self._answers_since = None
-            if is_open:
+            if self.is_open:
                 await self._turn(endpoints, is_open=False)
                 log.warning("the way to the second site is shut: %s", error)
             return
         if self._answers_since is None:
             self._answers_since = self._now()
-        if not is_open and self._now() - self._answers_since >= _PROVEN_AFTER_SECONDS:
+        if not self.is_open and self._now() - self._answers_since >= _PROVEN_AFTER_SECONDS:
             await self._turn(endpoints, is_open=True)
             log.info("the way to the second site is open again")
 
@@ -65,6 +67,7 @@ class Door:
             "endpoints": [endpoint | {"conditions": {"ready": is_open}}],
         }
         await self._api.merge(*SLICE, change)
+        self.is_open = is_open
 
 
 async def ask(authority: Path, url: str) -> None:

@@ -32,6 +32,8 @@ class SecondSite:
         (endpoint,) = self.kubernetes.get("endpointslices", SLICE[3], SLICE[2])["endpoints"]
         assert endpoint["addresses"] == ["10.79.0.20"]
         is_open: bool = endpoint["conditions"]["ready"]
+        # Whoever asks us hears the same.
+        assert self.door.is_open == is_open
         return is_open
 
 

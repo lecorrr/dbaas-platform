@@ -9,7 +9,7 @@ from datetime import UTC, datetime
 from typing import Protocol
 
 from dbaas.connection import Access, NoAnswerError
-from dbaas.core import postgres_log, redis_log
+from dbaas.core import check, postgres_log, redis_log
 from dbaas.core.archive import KIND, Archive, new_archive, parse_archive, status_of
 from dbaas.core.model import (
     API_VERSION,
@@ -117,7 +117,8 @@ class Archives:
             await self._api.delete(API_VERSION, KIND, archive.customer, archive.name)
             log.info("%s/%s: nothing is left to be restored", archive.customer, archive.name)
             return
-        status = status_of(archive, message if database else "its database is deleted")
+        messages = [message if database else "its database is deleted", check.trouble(archive, self._now())]
+        status = status_of(archive, "; ".join(filter(None, messages)))
         if status != manifest.get("status", {}):
             await self._api.replace_status(manifest | {"status": status})
 

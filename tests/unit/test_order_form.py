@@ -5,9 +5,9 @@ from pathlib import Path
 from typing import Any
 
 import yaml
-from unit.core.examples import MADE_BY_CLOUDNATIVE_PG, database
+from unit.core.examples import MADE_BY_CLOUDNATIVE_PG, archive, database
 
-from dbaas.core import customer, redis
+from dbaas.core import check, customer, redis
 from dbaas.core.model import IMAGES, PLANS, Engine
 
 FORM = Path(__file__).parents[2] / "deploy" / "platform" / "databases.yaml"
@@ -53,9 +53,11 @@ def parts(engine: Engine) -> set[tuple[str, str, str]]:
 
 def form_takes(name: str) -> bool:
     rules = " ".join(each["rule"] for each in order_form()["x-kubernetes-validations"])
+    (longest,) = re.findall(r"self\.metadata\.name\.size\(\) <= (\d+)", rules)
     patterns = re.findall(r"(!?)self\.metadata\.name\.matches\('(.+?)'\)", rules)
     assert len(patterns) == 2
-    return all((re.fullmatch(pattern, name) is None) == (negation == "!") for negation, pattern in patterns)
+    fits = all((re.fullmatch(pattern, name) is None) == (negation == "!") for negation, pattern in patterns)
+    return fits and len(name) <= int(longest)
 
 
 def test_no_part_of_a_database_has_the_name_of_something_else() -> None:
@@ -73,3 +75,9 @@ def test_no_part_of_a_database_has_the_name_of_something_else() -> None:
     }
     assert colliding >= {"orders", "orders-app", "orders-primary", "data-orders", "customer", "default"}
     assert {name for name in colliding if form_takes(name)} == {"orders"}
+
+
+def test_nobody_can_order_a_database_with_the_name_of_what_a_check_restores() -> None:
+    name = check.scratch_metadata(archive(uid="0a1b2c3d-1111-4222-8333-444455556666"))["name"]
+    assert form_takes("orders")
+    assert not form_takes(name)
