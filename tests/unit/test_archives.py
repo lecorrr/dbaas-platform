@@ -108,6 +108,18 @@ def test_a_deleted_database_can_be_restored_for_eight_days(site: Site) -> None:
     assert site.kubernetes.names("archives") == set()
 
 
+def test_a_database_that_is_deleted_before_anything_can_be_restored_leaves_nothing_behind(site: Site) -> None:
+    site.pass_time(1 * MINUTES + 10 * SECONDS)
+    # It is complete. But none of our marks has arrived behind it, and from now on nobody leaves one.
+    (backup,) = site.kubernetes.names("backups")
+    assert site.kubernetes.get("backups", backup)["status"]["phase"] == "completed"
+    assert "ranges" not in site.status
+    site.kubernetes.objects.pop(("databases", "shop", "orders"))
+    site.kubernetes.objects.pop(("clusters", "shop", "orders"))
+    site.round()
+    assert site.kubernetes.names("archives") == set()
+
+
 def test_the_next_database_of_the_same_name_has_an_archive_of_its_own(site: Site) -> None:
     site.pass_time(5 * MINUTES)
     old = site.range()

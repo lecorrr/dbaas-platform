@@ -106,7 +106,7 @@ class Archives:
         if archive.engine is Engine.REDIS:
             reports = await self._reports(database) if database else []
             archive = redis_log.kept(redis_log.extended(archive, reports), self._now())
-            message, is_empty = redis_log.trouble(archive, reports, self._now()), not archive.ranges
+            message = redis_log.trouble(archive, reports, self._now())
         else:
             base_backups = [postgres_log.parse_base_backup(each) for each in backup_manifests]
             for each in postgres_log.useless(base_backups, self._now()):
@@ -117,8 +117,7 @@ class Archives:
             pair = postgres_log.comparable(archive, base_backups)
             archive = replace(archive, comparable=pair[1].id if pair else "")
             message = postgres_log.trouble(archive, base_backups, self._now())
-            is_empty = not any(each.first for each in base_backups)
-        if database is None and is_empty:
+        if database is None and not archive.ranges:
             await self._api.delete(API_VERSION, KIND, archive.customer, archive.name)
             log.info("%s/%s: nothing is left to be restored", archive.customer, archive.name)
             return
