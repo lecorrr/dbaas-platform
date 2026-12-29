@@ -123,8 +123,8 @@ class Site:
     def _finish_base_backups(self) -> None:
         for name in self.kubernetes.names("backups"):
             status = {"phase": "completed", "stoppedAt": f"{self.now:%Y-%m-%dT%H:%M:%SZ}", "backupId": name}
-            backup = self.kubernetes.get("backups", name)
-            backup.setdefault("status", status | {"beginWal": self.primary.name(self.primary.file)})
+            place = {"beginWal": self.primary.name(self.primary.file), "endLSN": f"0/{self.primary.file:X}000050"}
+            self.kubernetes.get("backups", name).setdefault("status", status | place)
 
     @property
     def status(self) -> Manifest:
@@ -157,6 +157,14 @@ def test_a_minute_after_its_creation_a_database_gets_a_base_backup_and_can_be_re
     assert first == NOON + 61 * SECONDS
     assert last >= site.now - 11 * SECONDS
     assert "message" not in site.status
+
+
+def test_the_second_base_backup_can_be_compared_with_the_first_one(site: Site) -> None:
+    site.pass_time(9 * MINUTES)
+    assert "comparable" not in site.status
+    site.pass_time(5 * MINUTES)
+    _, second = sorted(site.kubernetes.names("backups"))
+    assert site.status["comparable"] == second
 
 
 def test_nothing_is_written_for_a_database_that_nobody_uses(site: Site) -> None:

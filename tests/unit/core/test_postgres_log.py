@@ -12,6 +12,7 @@ from dbaas.core.postgres_log import (
     BaseBackup,
     LogState,
     Mark,
+    comparable,
     extended,
     is_base_backup_due,
     is_file_overdue,
@@ -188,6 +189,40 @@ def test_a_busy_database_gets_its_next_base_backup_sooner(number: int) -> None:
     assert is_base_backup_due(backups, file(number + 1440), NOON, NOON + HOUR)
 
 
+def test_the_newest_two_base_backups_of_one_log_can_be_compared() -> None:
+    first, second, third = (base_backup(hours * HOUR) for hours in (0, 1, 2))
+    other = base_backup(3 * HOUR, timeline=4)
+
+    def compared(marked: timedelta, *base_backups: BaseBackup) -> tuple[BaseBackup, BaseBackup] | None:
+        ranges = (Range(NOON, NOON, timeline=4, marked=NOON + 9 * HOUR), Range(NOON, NOON, 3, marked=NOON + marked))
+        return comparable(archive(*ranges), base_backups)
+
+    assert compared(9 * HOUR, third, first, second) == (second, third)
+    # Each of them took a minute, and something of ours has to come after it.
+    assert compared(2 * HOUR + MINUTE, first, second, third) == (second, third)
+    assert compared(2 * HOUR + MINUTE - SECOND, first, second, third) == (first, second)
+    assert compared(9 * HOUR, first, BaseBackup("failed", NOON + HOUR, error="no"), third) == (first, third)
+    # The log of another primary is another log.
+    assert compared(9 * HOUR, first, second, other) == (first, second)
+    assert compared(9 * HOUR, first, other) is None
+    assert compared(9 * HOUR) is None
+
+
+def test_nobody_compares_two_base_backups_with_a_gap_in_the_log_between_them() -> None:
+    old = Range(NOON, NOON + 2 * HOUR, 3, marked=NOON + 2 * HOUR)
+    new = Range(NOON + 5 * HOUR + MINUTE, NOON + 9 * HOUR, 3, marked=NOON + 9 * HOUR)
+    first, second, third, fourth = (base_backup(hours * HOUR) for hours in (0, 1, 5, 6))
+    assert comparable(archive(new, old), [first, second, third]) == (first, second)
+    assert comparable(archive(new, old), [second, third]) is None
+    assert comparable(archive(new, old), [first, second, third, fourth]) == (third, fourth)
+
+
+def test_without_a_mark_after_them_two_base_backups_cannot_be_compared() -> None:
+    both = [base_backup(0 * HOUR), base_backup(1 * HOUR)]
+    assert comparable(archive(Range(NOON, NOON + 9 * HOUR, 3)), both) is None
+    assert comparable(EMPTY, both) is None
+
+
 def test_what_is_older_than_eight_days_goes_and_what_failed_before_the_last_try() -> None:
     old, good = base_backup(0 * HOUR), base_backup(5 * HOUR)
     failed, latest = (BaseBackup(f"at-{at}", NOON + at, error="no") for at in (6 * HOUR, 7 * HOUR))
@@ -235,8 +270,8 @@ def in_kubernetes(**status: Any) -> Manifest:
 def test_what_cloudnative_pg_says_about_a_base_backup() -> None:
     assert parse_base_backup(in_kubernetes()) == BaseBackup("one", NOON)
     assert parse_base_backup(in_kubernetes(phase="running")) == BaseBackup("one", NOON)
-    found = {"stoppedAt": "2026-12-01T12:00:41Z", "beginWal": file(7), "backupId": "20261201T120002"}
-    complete = parse_base_backup(in_kubernetes(phase="completed", **found))
-    assert complete == BaseBackup("one", NOON, first=NOON + 42 * SECOND, file=file(7), id="20261201T120002")
+    found = {"stoppedAt": "2026-12-01T12:00:41Z", "beginWal": file(7), "endLSN": "0/8000158"}
+    complete = parse_base_backup(in_kubernetes(phase="completed", backupId="20261201T120002", **found))
+    assert complete == BaseBackup("one", NOON, NOON + 42 * SECOND, file(7), "0/8000158", id="20261201T120002")
     assert parse_base_backup(in_kubernetes(phase="failed", error="no space")).error == "no space"
     assert parse_base_backup(in_kubernetes(phase="failed")).error == "for no reason that is known"

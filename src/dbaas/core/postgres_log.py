@@ -63,8 +63,9 @@ class BaseBackup:
     ordered: datetime
     # The first second that can be restored with it, as soon as it is complete.
     first: datetime | None = None
-    # The first file of the log that belongs to it.
+    # The first file of the log that belongs to it, and the place in the log where it is complete.
     file: str = ""
+    end: str = ""
     # What it is called at the second site.
     id: str = ""
     # Why it failed, if it did.
@@ -140,6 +141,22 @@ def is_base_backup_due(base_backups: Sequence[BaseBackup], file: str, primary_si
     return is_time or _number(file) - _number(last.file) >= _FILES
 
 
+def comparable(archive: Archive, base_backups: Sequence[BaseBackup]) -> tuple[BaseBackup, BaseBackup] | None:
+    """The newest two in the same range. All of the log up to the end of the second one has arrived."""
+    for span in archive.ranges:
+        arrived = [each for each in base_backups if span.marked and _is_in(span, each, span.marked)]
+        if len(arrived) > 1:
+            former, latest = sorted(arrived, key=lambda each: each.ordered)[-2:]
+            return former, latest
+    return None
+
+
+def _is_in(span: Range, backup: BaseBackup, end: datetime) -> bool:
+    """Whether this one, once it is complete, leads to a part of the range before `end`."""
+    first = backup.first
+    return first is not None and timeline_of(backup.file) == span.timeline and span.first <= first <= end
+
+
 def useless(base_backups: Sequence[BaseBackup], now: datetime) -> list[BaseBackup]:
     """Those that are too old, and those that never became one. What a failure has to say is kept until the next try."""
     latest = _latest(base_backups)
@@ -181,7 +198,7 @@ def parse_base_backup(manifest: Mapping[str, Any]) -> BaseBackup:
         return backup
     # The time is cut off to a second.
     first = datetime.fromisoformat(status["stoppedAt"]) + _SECOND
-    return replace(backup, first=first, file=status["beginWal"], id=status["backupId"])
+    return replace(backup, first=first, file=status["beginWal"], end=status["endLSN"], id=status["backupId"])
 
 
 def _second_before(moment: datetime) -> datetime:

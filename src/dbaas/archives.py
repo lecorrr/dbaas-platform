@@ -4,7 +4,7 @@ import asyncio
 import logging
 from collections import defaultdict, deque
 from collections.abc import Awaitable, Callable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from typing import Protocol
 
@@ -109,6 +109,8 @@ class Archives:
             archive = postgres_log.kept(archive, base_backups)
             if database:
                 archive = await self._follow(archive, base_backups, database)
+            pair = postgres_log.comparable(archive, base_backups)
+            archive = replace(archive, comparable=pair[1].id if pair else "")
             message = postgres_log.trouble(archive, base_backups, self._now())
             is_empty = not any(each.first for each in base_backups)
         if database is None and is_empty:

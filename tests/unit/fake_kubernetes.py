@@ -67,8 +67,8 @@ class FakeKubernetes:
     def add_base_backup(self, name: str, archive: str, *, stopped: str) -> None:
         metadata = {"namespace": "shop", "name": name, "labels": {"dbaas.internal/archive": archive}}
         file = "000000010000000000000007"
-        status = {"phase": "completed", "stoppedAt": stopped, "beginWal": file, "backupId": f"id-of-{name}"}
-        self._store("backups", {"metadata": metadata, "status": status})
+        status = {"phase": "completed", "stoppedAt": stopped, "beginWal": file, "endLSN": "0/7000100"}
+        self._store("backups", {"metadata": metadata, "status": status | {"backupId": f"id-of-{name}"}})
 
     def get(self, plural: str, name: str, customer: str = "shop") -> Manifest:
         return self.objects[plural, customer, name]
