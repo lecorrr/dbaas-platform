@@ -33,6 +33,7 @@ def test_a_postgresql_begins_with_what_the_order_names(platform: Platform) -> No
 
 def test_what_it_began_with_stays_in_its_description_although_the_archive_goes(platform: Platform) -> None:
     add_archive(platform, "old-0a1b2c3d", "postgresql", "18", until="2026-12-01T12:05:00Z")
+    platform.kubernetes.add_base_backup("one", "old-0a1b2c3d", stopped="2026-12-01T11:59:59Z")
     platform.kubernetes.order("orders", "postgresql", "18", restoreFrom={"archive": "old-0a1b2c3d"})
     platform.round()
     before = copy.deepcopy(platform.kubernetes.get("clusters", "orders")["spec"])

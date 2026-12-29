@@ -20,14 +20,11 @@ _TIMELINE = {"targetTLI": "latest"}
 
 def beginning(archive: Archive, base_backups: Sequence[BaseBackup], moment: datetime | None) -> Manifest:
     """Everything until the end of this second. Without one it is everything that has arrived."""
-    span = range_with(archive, moment)
-    return _recovery(archive, None if moment is None else _target(span, base_backups, moment))
+    return _recovery(archive, _target(range_with(archive, moment), base_backups, moment))
 
 
-def _recovery(archive: Archive, target: Manifest | None) -> Manifest:
-    recovery: Manifest = {"source": _ORIGIN, "database": "app", "owner": "app"}
-    if target:
-        recovery["recoveryTarget"] = target
+def _recovery(archive: Archive, target: Manifest) -> Manifest:
+    recovery = {"source": _ORIGIN, "database": "app", "owner": "app", "recoveryTarget": target}
     parameters = {"barmanObjectName": STORE_FOR_RESTORES, "serverName": archive.name}
     return {
         "bootstrap": {"recovery": recovery},
@@ -40,16 +37,21 @@ def beginning_of(cluster: Mapping[str, Any]) -> Manifest:
     return {part: cluster["spec"][part] for part in _PARTS if part in cluster["spec"]}
 
 
-def _target(span: Range, base_backups: Sequence[BaseBackup], moment: datetime) -> Manifest:
-    """Where PostgreSQL stops. It has to find something behind the target there, or it takes that for a mistake."""
-    is_after_the_mark = span.marked is not None and moment >= span.marked
+def _target(span: Range, base_backups: Sequence[BaseBackup], moment: datetime | None) -> Manifest:
+    """Where PostgreSQL begins, and where it stops. It has to find something behind that place, or it takes it for a
+    mistake.
+    """
+    is_after_the_mark = moment is None or (span.marked is not None and moment >= span.marked)
     # With one that was made after the mark, PostgreSQL would have gone past it already.
-    latest = span.marked if span.marked is not None and is_after_the_mark else moment
-    useful = [(each.first, each.id) for each in base_backups if each.first and is_in(span, each, latest)]
+    end = (span.marked if is_after_the_mark else moment) or span.last
+    useful = [(each.first, each.id) for each in base_backups if each.first and is_in(span, each, end)]
     if not useful:
-        raise NotRestorableError(f"the base backup for {moment:%Y-%m-%dT%H:%M:%SZ} is gone")
+        raise NotRestorableError(f"the base backup for {moment or end:%Y-%m-%dT%H:%M:%SZ} is gone")
+    # By its name. Otherwise it would be the newest one at the second site, even if it was taken out as a bad one.
     _, newest = max(useful)
     target = {"backupID": newest, **_TIMELINE}
+    if moment is None:
+        return target
     if is_after_the_mark:
         # Nobody has written since, and so there is nothing with a later time.
         return target | {"targetLSN": span.lsn}

@@ -182,14 +182,25 @@ def test_a_restore_never_begins_before_log_that_was_thrown_away() -> None:
 
 
 def test_without_a_moment_it_is_everything_that_is_there() -> None:
-    whole = archive(ranges=(Range(NOON, NOON + 60 * SECOND, 3),))
-    assert beginning(whole, [], None)["bootstrap"]["recovery"] == {
+    whole = archive(ranges=(Range(NOON, NOON + 60 * SECOND, 3, NOON + 50 * SECOND, "0/3000060"),))
+    assert beginning(whole, [base_backup(at * SECOND) for at in (0, 40, 55)], None)["bootstrap"]["recovery"] == {
         "source": "origin",
         "database": "app",
         "owner": "app",
+        "recoveryTarget": {"backupID": "40", "targetTLI": "latest"},
     }
     with pytest.raises(NotYetError, match="nothing of orders-0a1b2c3d can be restored yet"):
         beginning(EMPTY, [], None)
+
+
+@pytest.mark.parametrize("moment", [None, NOON + 45 * SECOND, NOON + 60 * SECOND])
+def test_nobody_begins_with_a_base_backup_that_was_taken_out_as_bad(moment: datetime | None) -> None:
+    """It is still at the second site, and CloudNativePG by itself would take the newest one there."""
+    whole = archive(ranges=(Range(NOON, NOON + 60 * SECOND, 3, NOON + 50 * SECOND, "0/3000060"),))
+    found = beginning(whole, [base_backup(0 * SECOND)], moment)
+    assert found["bootstrap"]["recovery"]["recoveryTarget"]["backupID"] == "0"
+    with pytest.raises(NotRestorableError, match=r"^the base backup for 2026-12-01T12:0[01]:\d\dZ is gone$"):
+        beginning(whole, [], moment)
 
 
 def test_a_moment_that_nobody_can_reach_is_refused() -> None:

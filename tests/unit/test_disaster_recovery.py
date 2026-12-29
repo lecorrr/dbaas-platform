@@ -48,6 +48,7 @@ class Shop(Platform):
         for name, engine, version, plan in (("orders", "postgresql", "18", "medium"), ("carts", "redis", "8", "small")):
             made_from = {"engine": engine, "version": version, "plan": plan}
             self.kubernetes.add_archive(self.archive(name), made_from, [SPAN])
+        self.kubernetes.add_base_backup("one", self.archive("orders"), stopped="2026-12-01T10:59:59Z")
 
     def seconds(self) -> float:
         return self.now.timestamp()
