@@ -57,6 +57,7 @@ def test_the_plan_decides_the_size() -> None:
         "maintenance_work_mem": "32MB",
         "work_mem": "4MB",
         "max_wal_size": "256MB",
+        "wal_retrieve_retry_interval": "1s",
         "max_slot_wal_keep_size": "256MB",
     }
     medium = cluster(database(engine=Engine.POSTGRESQL, version="18", plan=PLANS["medium"]))["spec"]

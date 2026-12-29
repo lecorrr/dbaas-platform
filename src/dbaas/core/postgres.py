@@ -65,6 +65,9 @@ def _parameters(database: Database) -> dict[str, str]:
         "maintenance_work_mem": f"{memory_mib // 8}MB",
         "work_mem": f"{memory_mib // 64}MB",
         "max_wal_size": f"{disk_mib // 4}MB",
+        # How often a replica that has lost its primary looks for the next one, instead of every 5 seconds. Without a
+        # replica the new primary confirms nothing.
+        "wal_retrieve_retry_interval": "1s",
         # The primary keeps the log that an absent replica still needs. Without a limit a server that is gone for a day
         # would fill the primary's disk.
         "max_slot_wal_keep_size": f"{disk_mib // 4}MB",
