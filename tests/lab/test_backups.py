@@ -2,11 +2,10 @@
 
 from datetime import UTC, datetime, timedelta
 
-from lab.programs import archive_of
-
 from dbaas.core.model import DATABASE_LABEL
 from dbaas_lab import roles, second_site, servers
 from dbaas_lab.customers import SHOP
+from dbaas_lab.databases import archive_of
 from dbaas_lab.shell import wait_until
 
 

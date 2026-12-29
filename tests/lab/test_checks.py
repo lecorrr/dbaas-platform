@@ -7,13 +7,14 @@ from functools import partial
 from pathlib import Path
 
 import pytest
-from lab.programs import archive_of, dbaas, delete_ours, shop_at_second_site
+from lab.programs import dbaas, delete_ours, shop_at_second_site
 from lab.test_backups import names_in
 
 from dbaas.core.archive import Check, Result
 from dbaas.core.postgres_log import new_base_backup
 from dbaas_lab import roles, servers
 from dbaas_lab.customers import CLINIC, SHOP
+from dbaas_lab.databases import archive_of
 from dbaas_lab.shell import LabError, wait_until
 
 NAME = "lab-test-checked"

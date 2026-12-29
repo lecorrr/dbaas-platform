@@ -1,18 +1,23 @@
 """Customers' programs that write all the time, each on a server of our choice."""
 
 import json
-from collections.abc import Sequence
+import time
+from collections.abc import Iterator, Sequence
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 from dataclasses import dataclass
+from itertools import pairwise
 from typing import Any
 
 from dbaas_lab import customers, servers
+from dbaas_lab.customer import CONFIRMED
 from dbaas_lab.customers import SHOP
-from dbaas_lab.shell import LabError
+from dbaas_lab.databases import DATABASES
+from dbaas_lab.shell import LabError, wait_until
 from dbaas_lab.verdict import Note
 
-# The databases of the drills, by engine.
-DATABASES = {"postgresql": "orders", "redis": "carts"}
+_STEADY_S = 5.0
+_RECOVERY_S = 180.0
 
 
 @dataclass(frozen=True)
@@ -27,28 +32,57 @@ class Writer:
         return f"writer-{self.engine}-{self.server}-{self.run}"
 
 
-def start(writers: Sequence[Writer]) -> None:
+def everywhere(run: str) -> list[Writer]:
+    """For each database one on every server."""
+    return [Writer(engine, server, run) for engine in DATABASES for server in servers.NAMES]
+
+
+@contextmanager
+def at_work(crew: Sequence[Writer]) -> Iterator[None]:
     # A drill that was killed has left its own behind.
-    stop()
-    pods = {"apiVersion": "v1", "kind": "List", "items": [_pod(writer) for writer in writers]}
+    _stop()
+    pods = {"apiVersion": "v1", "kind": "List", "items": [_pod(writer) for writer in crew]}
     servers.kubectl("apply", "--server-side", "-f", "-", stdin=json.dumps(pods))
-    servers.kubectl("wait", "pod", "--for=condition=Ready", "--timeout=60s", f"--namespace={SHOP}", "-l=app=writer")
+    try:
+        servers.kubectl("wait", "pod", "--for=condition=Ready", "--timeout=60s", f"--namespace={SHOP}", "-l=app=writer")
+        yield
+    finally:
+        _stop()
 
 
-def stop() -> None:
+def _stop() -> None:
     servers.kubectl("delete", "pod", f"--namespace={SHOP}", "-l=app=writer", "--grace-period=1")
 
 
-def notes(writers: Sequence[Writer]) -> dict[str, list[Note]]:
+def notes(crew: Sequence[Writer]) -> dict[str, list[Note]]:
     """What the writers have noted until now, by engine. Those on a server that is off are left out."""
     running = servers.running()
-    present = [writer for writer in writers if writer.server in running]
+    present = [writer for writer in crew if writer.server in running]
     with ThreadPoolExecutor() as pool:
         logs = list(pool.map(_log, present))
     noted: dict[str, list[Note]] = {engine: [] for engine in DATABASES}
     for writer, log in zip(present, logs, strict=True):
         noted[writer.engine] += parse_log(log)
     return noted
+
+
+def wait_until_steady(crew: Sequence[Writer], since: float) -> None:
+    """Until both databases have confirmed writes for five seconds without a pause, and all of that after `since`."""
+
+    def steady() -> bool:
+        now = time.time()
+        if now - since < _STEADY_S:
+            return False
+        noted = notes(crew)
+        return all(_is_steady(noted[engine], now) for engine in DATABASES)
+
+    wait_until(steady, "customers write to both databases", _RECOVERY_S)
+
+
+def _is_steady(noted: Sequence[Note], now: float) -> bool:
+    start = now - _STEADY_S
+    times = [start, *sorted(note.at for note in noted if note.answer == CONFIRMED and note.at > start), now]
+    return max(later - earlier for earlier, later in pairwise(times)) < 1
 
 
 def parse_log(log: str) -> list[Note]:

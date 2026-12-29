@@ -8,12 +8,13 @@ from pathlib import Path
 from typing import NamedTuple
 
 import pytest
-from lab.programs import archive_of, dbaas, delete_ours
+from lab.programs import dbaas, delete_ours
 
 from dbaas.core.model import API_VERSION, Engine
 from dbaas.kubernetes import from_kubeconfig
 from dbaas_lab import roles, servers
 from dbaas_lab.customers import CLINIC
+from dbaas_lab.databases import archive_of
 from dbaas_lab.shell import wait_until
 
 NEW = "lab-test-restored"

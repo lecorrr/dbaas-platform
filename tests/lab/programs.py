@@ -8,8 +8,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from dbaas.core.archive import Archive, parse_archive
-from dbaas.core.model import SECOND_SITE, parse_database
+from dbaas.core.model import SECOND_SITE
 from dbaas.kubernetes import from_kubeconfig
 from dbaas.orders import Orders
 from dbaas_lab import customers, second_site, servers
@@ -44,12 +43,6 @@ def delete_ours(kubeconfig: Path) -> None:
             await asyncio.gather(*(orders.delete(name) for name in ours))
 
     asyncio.run(delete())
-
-
-def archive_of(database: str) -> Archive:
-    """What the second site has of a database of the shop."""
-    name = parse_database(servers.read("database", database, f"--namespace={SHOP}")).archive
-    return parse_archive(servers.read("archive", name, f"--namespace={SHOP}"))
 
 
 @dataclass(frozen=True)
