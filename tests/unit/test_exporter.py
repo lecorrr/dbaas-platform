@@ -16,7 +16,14 @@ cnpg_pg_stat_replication_flush_diff_bytes{application_name="orders-4",client_add
 cnpg_pg_stat_replication_write_diff_bytes{application_name="orders-5",client_addr="10.42.2.37/32",client_port="47078",usename="streaming_replica"} 0
 # TYPE cnpg_last_error gauge
 cnpg_last_error 0
+# TYPE cnpg_last_update_timestamp gauge
+cnpg_last_update_timestamp 1.798573598e+09
 """  # noqa: E501
+# Some of the answers right after a change of the cluster.
+NOT_COUNTED_YET = """cnpg_collector_up{cluster="orders"} 1
+cnpg_last_error 0
+cnpg_last_update_timestamp 0
+"""
 # When the customer's programs hold every connection that PostgreSQL has for them and for whoever counts.
 CANNOT_ASK = """\
 cnpg_collector_up{cluster="orders"} 0
@@ -24,10 +31,11 @@ cnpg_last_error 1
 """
 
 
-def ask(answer: httpx.Response | httpx.HTTPError) -> tuple[set[str] | None, list[str]]:
-    asked = []
+def ask(*answers: httpx.Response | httpx.HTTPError) -> tuple[set[str] | None, list[str]]:
+    asked: list[str] = []
 
     def handle(request: httpx.Request) -> httpx.Response:
+        answer = answers[len(asked)]
         asked.append(str(request.url))
         if isinstance(answer, httpx.HTTPError):
             raise answer
@@ -47,7 +55,16 @@ def test_the_primary_names_the_servers_that_receive_its_log() -> None:
 
 
 def test_a_primary_that_nobody_follows_says_so() -> None:
-    assert ask(httpx.Response(200, text="cnpg_last_error 0\n"))[0] == set()
+    nobody = "cnpg_last_error 0\ncnpg_last_update_timestamp 1.798573598e+09\n"
+    assert ask(httpx.Response(200, text=nobody))[0] == set()
+
+
+def test_a_primary_that_has_not_counted_yet_is_asked_again() -> None:
+    not_yet = httpx.Response(200, text=NOT_COUNTED_YET)
+    followers, asked = ask(not_yet, httpx.Response(200, text=METRICS))
+    assert followers == {"orders-1", "orders-4"}
+    assert len(asked) == 2
+    assert ask(not_yet, not_yet)[0] is None
 
 
 @pytest.mark.parametrize(

@@ -11,13 +11,24 @@ _FOLLOWER = re.compile(
 )
 # Otherwise some numbers are missing, or old. That happens when the customer's programs hold all connections.
 _COMPLETE = re.compile(r"^cnpg_last_error 0$", re.MULTILINE)
+# After every change of the cluster it begins anew, and some answers come before it has counted anything.
+_NOT_COUNTED_YET = re.compile(r"^cnpg_last_update_timestamp 0$", re.MULTILINE)
 
 
 async def followers(http: httpx.AsyncClient, primary: str) -> set[str] | None:
     """The names of the servers that receive its log, or None when it does not say."""
     try:
-        answer = await http.get(f"http://{primary}:{_PORT}/metrics")
-        answer.raise_for_status()
+        numbers = await _numbers(http, primary)
+        if _NOT_COUNTED_YET.search(numbers):
+            numbers = await _numbers(http, primary)
     except httpx.HTTPError:
         return None
-    return set(_FOLLOWER.findall(answer.text)) if _COMPLETE.search(answer.text) else None
+    if _NOT_COUNTED_YET.search(numbers) or not _COMPLETE.search(numbers):
+        return None
+    return set(_FOLLOWER.findall(numbers))
+
+
+async def _numbers(http: httpx.AsyncClient, primary: str) -> str:
+    answer = await http.get(f"http://{primary}:{_PORT}/metrics")
+    answer.raise_for_status()
+    return answer.text
