@@ -134,7 +134,14 @@ class Checks:
         if pair is None:
             raise PostponedError("its base backups are gone")
         former, latest = pair
-        return await self._restore(archive, latest, latest), await self._restore(archive, former, latest)
+        found = []
+        for each in (latest, former):
+            try:
+                found.append(await self._restore(archive, each, latest))
+            except FailedError as error:
+                raise FailedError(f"{each.name}: {error}") from error
+        by_itself, with_the_log = found
+        return by_itself, with_the_log
 
     async def _restore(
         self, archive: Archive, begins_with: postgres_log.BaseBackup, until: postgres_log.BaseBackup

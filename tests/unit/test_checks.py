@@ -221,7 +221,8 @@ def test_why_a_backup_cannot_be_restored(site: Site) -> None:
     site.words, site.phase = "Bad file format reading the append only file", "Failed"
     for _ in range(2):
         site.round()
-    assert site.check_of(ORDERS)["message"] == "public.orders: invalid page in block 7"
+    # Whoever reads that wants to know which one to take away.
+    assert site.check_of(ORDERS)["message"] == "first: public.orders: invalid page in block 7"
     assert site.check_of(CARTS)["message"] == "compare: Bad file format reading the append only file"
     assert site.check_of(ORDERS)["result"] == site.check_of(CARTS)["result"] == "failed"
     assert site.leftovers() == set()

@@ -88,7 +88,9 @@ def test_a_postgresql_with_a_damaged_block_on_its_disk(shop: Path) -> None:
     assert roles.psql(pod, "SELECT count(*) FROM lab_test") == "1000"
     found = next_check(lambda: servers.apply(new_base_backup(archive_of(NAME), datetime.now(UTC), "primary")))
     assert found.result is Result.FAILED
-    assert found.message.startswith("public.lab_test: invalid page in block 0 of relation")
+    base_backup, _, reason = found.message.partition(": ")
+    assert base_backup.startswith(archive_of(NAME).name)
+    assert reason.startswith("public.lab_test: invalid page in block 0 of relation")
 
 
 def test_what_looks_after_the_backups_reaches_into_the_namespaces_of_customers_and_no_others() -> None:
