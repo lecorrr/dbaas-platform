@@ -1,7 +1,6 @@
 """Breaks something while customers write, and counts afterwards what is missing."""
 
 import asyncio
-import fcntl
 import json
 import secrets
 import time
@@ -41,15 +40,6 @@ def drill(name: str) -> dict[str, Verdict]:
     """By engine, what the drill has shown."""
     if servers.running() != list(servers.NAMES):
         raise LabError("a drill needs all three servers: make up")
-    with (servers.STATE / "drill.lock").open("w") as lock:
-        try:
-            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BlockingIOError as error:
-            raise LabError("another drill is running, and each would measure what the other one breaks") from error
-        return _drill(name)
-
-
-def _drill(name: str) -> dict[str, Verdict]:
     this, started = DRILLS[name], time.monotonic()
 
     def say(text: str) -> None:

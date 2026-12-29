@@ -1,6 +1,5 @@
 """The parts of a drill that decide what counts. The drills themselves need the lab."""
 
-import fcntl
 import time
 from collections.abc import Callable
 from dataclasses import replace
@@ -79,6 +78,7 @@ def test_a_state_from_before_the_power_cut_does_not_count(monkeypatch: pytest.Mo
     def step(name: str) -> Callable[..., Any]:
         return lambda *_, **__: seen.append(name)
 
+    monkeypatch.setattr(servers, "running", lambda: list(servers.NAMES))
     for module, name in [
         (drills, "order_databases"),
         (drills, "_check_primaries"),
@@ -95,7 +95,7 @@ def test_a_state_from_before_the_power_cut_does_not_count(monkeypatch: pytest.Mo
     monkeypatch.setattr(drills, "_wait_until_whole", step("Ready"))
     two_down = replace(drills.DRILLS["two-down"], break_it=step("no power"), repair_it=step("power"))
     monkeypatch.setitem(drills.DRILLS, "two-down", two_down)
-    drills._drill("two-down")
+    drills.drill("two-down")
     assert seen[-5:] == ["no power", "power", "customers write", "Ready", "customers write"]
 
 
@@ -105,17 +105,6 @@ def test_a_drill_needs_all_servers(monkeypatch: pytest.MonkeyPatch, tmp_path: Pa
     monkeypatch.setattr(servers, "running", lambda: running)
     with pytest.raises(LabError, match="needs all three servers: make up"):
         drills.drill("primary-dies")
-
-
-def test_one_drill_at_a_time(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
-    monkeypatch.setattr(servers, "STATE", tmp_path)
-    monkeypatch.setattr(servers, "running", lambda: list(servers.NAMES))
-    monkeypatch.setattr(drills, "_drill", lambda _: {})
-    with (tmp_path / "drill.lock").open("w") as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX)
-        with pytest.raises(LabError, match="another drill"):
-            drills.drill("primary-dies")
-    assert drills.drill("primary-dies") == {}
 
 
 def line(text: str, stream: str = "stdout") -> str:

@@ -3,6 +3,7 @@
 import argparse
 import shutil
 import sys
+from collections.abc import Callable
 
 from dbaas_lab import images, servers
 from dbaas_lab.drills import DRILLS, drill
@@ -29,21 +30,34 @@ def main() -> None:
     measuring.add_argument("--times", type=int, default=3)
     arguments = parser.parse_args()
     try:
-        if arguments.command == "drill":
-            _drill(arguments.name)
-        elif arguments.command == "measure":
-            measure(arguments.times)
-        else:
-            {"up": up, "status": status, "stop": servers.stop, "purge": _purge}[arguments.command]()
+        _run(arguments)
     except LabError as error:
         sys.exit(f"dbaas-lab: {error}")
 
 
-def _drill(name: str | None) -> None:
-    if name is None:
-        for each, this in DRILLS.items():
-            print(f"{each:<16}{this.text}")
-        return
+def _run(arguments: argparse.Namespace) -> None:
+    # One can always look, and always stop.
+    free: dict[str, Callable[[], None]] = {"status": status, "stop": servers.stop, "purge": _purge}
+    alone: dict[str, Callable[[], None]] = {
+        "up": up,
+        "drill": lambda: _drill(arguments.name),
+        "measure": lambda: measure(arguments.times),
+    }
+    if arguments.command == "drill" and arguments.name is None:
+        _list_drills()
+    elif arguments.command in free:
+        free[arguments.command]()
+    else:
+        with servers.alone():
+            alone[arguments.command]()
+
+
+def _list_drills() -> None:
+    for name, this in DRILLS.items():
+        print(f"{name:<16}{this.text}")
+
+
+def _drill(name: str) -> None:
     results = drill(name)
     print(in_words(results))
     if any(result.confirmed_lost for result in results.values()):

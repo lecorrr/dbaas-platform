@@ -1,9 +1,11 @@
 """The three servers: containers that stand in for computers, each with its own disk, address and Kubernetes."""
 
+import fcntl
 import json
 import secrets
 import time
-from collections.abc import Mapping
+from collections.abc import Iterator, Mapping
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
@@ -101,6 +103,17 @@ def make_token() -> None:
     token = state() / "cluster-token"
     if not token.exists():
         keep(token, secrets.token_hex(32))
+
+
+@contextmanager
+def alone() -> Iterator[None]:
+    """For whoever breaks the lab or builds it. Two at once would each take for a fault what the other one does."""
+    with (state() / "lock").open("w") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError as error:
+            raise LabError("make up, make drill or make measure is still running") from error
+        yield
 
 
 def state() -> Path:
