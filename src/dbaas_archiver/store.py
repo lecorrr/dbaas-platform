@@ -52,11 +52,13 @@ class Store:
             pages = s3.get_paginator("list_objects_v2").paginate(Bucket=self._bucket, Prefix=f"{folder}/")
             return [each["Key"] for page in pages for each in page.get("Contents", [])]
 
-    def fetch(self, name: str, into: BinaryIO) -> None:
+    def fetch(self, name: str, into: BinaryIO) -> Mapping[str, str]:
+        """Returns the notes that were left with it."""
         with self._reach(name) as (s3, encryption):
             found = s3.get_object(Bucket=self._bucket, Key=name, **encryption)
             for chunk in found["Body"].iter_chunks(_CHUNK_BYTES):
                 into.write(chunk)
+            return found["Metadata"]
 
     @contextmanager
     def _reach(self, name: str) -> "Iterator[tuple[S3Client, _Encryption]]":

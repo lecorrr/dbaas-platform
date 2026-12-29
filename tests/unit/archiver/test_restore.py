@@ -1,6 +1,6 @@
 import gzip
 import re
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping
 from datetime import datetime, timedelta
 from pathlib import Path
 from typing import BinaryIO
@@ -9,7 +9,7 @@ import pytest
 from unit.archiver.fakes import ARCHIVE, NOON, FakeStore, Pod, replayed
 
 from dbaas_archiver import aof, restore
-from dbaas_archiver.restore import NothingThereError
+from dbaas_archiver.fetching import NothingThereError
 from dbaas_archiver.store import StoreError
 
 SECOND = timedelta(seconds=1)
@@ -111,11 +111,12 @@ class KilledAfter(FakeStore):
         self.contents = contents
         self._left = fetches
 
-    def fetch(self, name: str, into: BinaryIO) -> None:
-        super().fetch(name, into)
+    def fetch(self, name: str, into: BinaryIO) -> Mapping[str, str]:
+        notes = super().fetch(name, into)
         self._left -= 1
         if self._left == 0:
             raise KilledError
+        return notes
 
 
 def test_wherever_it_is_killed_the_next_start_restores_the_same(pod: Pod, data: Path) -> None:

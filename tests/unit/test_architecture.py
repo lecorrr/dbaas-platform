@@ -32,6 +32,7 @@ def test_what_runs_beside_every_redis_changes_only_with_itself() -> None:
         "dbaas_archiver",
         "dbaas_archiver.aof",
         "dbaas_archiver.archiver",
+        "dbaas_archiver.fetching",
         "dbaas_archiver.layout",
         "dbaas_archiver.server",
         "dbaas_archiver.session",
