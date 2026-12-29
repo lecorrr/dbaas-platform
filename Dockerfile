@@ -9,7 +9,7 @@ COPY pyproject.toml uv.lock ./
 RUN uv sync --locked --no-install-project --no-default-groups
 
 FROM packages AS customer-packages
-RUN uv sync --locked --no-install-project --no-default-groups --group lab
+RUN uv sync --locked --no-install-project --no-default-groups --group customer
 
 FROM ${PYTHON} AS program
 ENV PATH=/packages/bin:$PATH PYTHONPATH=/program PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1

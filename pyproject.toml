@@ -18,7 +18,9 @@ dbaas-operator = "dbaas.operator:main"
 dbaas-lab = "dbaas_lab.cli:main"
 
 [dependency-groups]
-lab = ["psycopg[binary]>=3.2", "redis>=6.0"]
+# A customer's program in the drills.
+customer = ["psycopg[binary]>=3.2", "redis>=6.0"]
+lab = [{ include-group = "customer" }, "cryptography>=46"]
 dev = [
     "hypothesis>=6.130",
     "mutmut>=3.3",
