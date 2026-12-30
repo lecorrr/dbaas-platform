@@ -132,7 +132,7 @@ class Operator:
         if not self._is_due(name, None):
             return
         await self._api.merge("v1", "Namespace", "", name, {"metadata": {"labels": customer.NAMESPACE_LABELS}})
-        await self._apply([*customer.boundaries(name), *postgres.object_stores(name)])
+        await self._apply([*customer.boundaries(name), postgres.patience(name), *postgres.object_stores(name)])
         quota = await self._api.apply(customer.quota(name))
         if customer.is_too_early(quota):
             # The next round makes a new one.

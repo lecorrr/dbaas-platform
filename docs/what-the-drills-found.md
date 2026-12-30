@@ -180,7 +180,7 @@ Now there are no such notes. The primary keeps a quarter of its disk for the log
 server that has missed more reads it at the second site. A database that is stuck works again after `make up`. *After
 that: 19 seconds, like every other death of a primary, and 0 of 2,601 confirmed writes lost.*
 
-## The backup that stood in the way, three times
+## The backup that stood in the way, four times
 
 *`server-dies`, PostgreSQL, with the first version of the backups: no primary for as long as we looked, which was 100
 seconds.*
@@ -197,6 +197,13 @@ A primary that is told to go delivers the end of its log first. A store that is 
 harm. One that takes the connection and then says nothing keeps the primary waiting, and with it everybody who wants to
 write. That patience is built into the plugin. So the platform asks the store once a second, and after two seconds of
 silence nobody is led there any more. *After that: 12.5 seconds*, and a drill for it, `second-site-hangs`.
+
+*The same drill, but this time both things happened at the same moment: 67 seconds.*
+
+At first it had waited until nobody was led there any more, and only then told the primary to go. But a replica asks the
+second site for the next file of the log before it becomes the primary, and in those two seconds it was still let
+through. The program that asks has no option for how long it tries, and by default that is a minute. Now it is three
+seconds, and the drill does not wait any more. *After that: 7 to 18 seconds.*
 
 *The plugin itself was frozen, and then the primary died: nobody took over for a minute, and then we let the plugin go
 on.*

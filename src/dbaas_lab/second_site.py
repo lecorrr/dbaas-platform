@@ -127,9 +127,8 @@ def connect(account: str, secret: str) -> "S3Client":
 
 
 def hang() -> None:
-    """From now on it takes connections and never answers. Returns when nobody is led there any more."""
+    """From now on it takes connections and never answers."""
     run(["docker", "pause", CONTAINER])
-    wait_until(lambda: not is_reachable(), "the way to the second site is shut", 15)
 
 
 def go_on() -> None:

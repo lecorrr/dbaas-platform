@@ -104,6 +104,8 @@ def cluster(database: Database, beginning: Beginning = EMPTY, delivery: Delivery
         "env": _KUBERNETES_HERE,
         # The operator asks the primary who follows it. By default the answer may be half a minute old.
         "monitoring": {"metricsQueriesTTL": "5s"},
+        # A server starts without these files, too.
+        "projectedVolumeTemplate": {"sources": [{"configMap": {"name": SECOND_SITE, "optional": True}}]},
         "plugins": [
             {
                 "name": BACKUP_PLUGIN,
@@ -186,6 +188,22 @@ _TO_THE_END = _Reading(files_at_once=4, silence_seconds=30, tries=100)
 _TRIES = "ephemeral-storage"
 
 
+def patience(customer: str) -> Manifest:
+    """For how long whoever stands beside a server tries to reach the second site.
+
+    barman has no option for that, and by default it is a minute. A replica that is to become the primary asks for the
+    next file of the log before it does, and customers would wait with it when the line has just been lost.
+    """
+    # Python runs a file of this name before every program.
+    limit = f"Config.OPTION_DEFAULTS['connect_timeout'] = {_IN_PASSING.silence_seconds}"
+    return {
+        "apiVersion": "v1",
+        "kind": "ConfigMap",
+        "metadata": {"namespace": customer, "name": SECOND_SITE},
+        "data": {"sitecustomize.py": f"from botocore.config import Config\n\n{limit}\n"},
+    }
+
+
 def object_stores(customer: str) -> list[Manifest]:
     """How the servers of this customer reach the second site, with this customer's key."""
     # A base backup and a file of the log at the same time need 172 MiB, however large the database is.
@@ -241,6 +259,9 @@ def _object_store(customer: str, name: str, resources: Manifest, reading: _Readi
                     *_KUBERNETES_HERE,
                     {"name": "AWS_RETRY_MODE", "value": "standard"},
                     {"name": "AWS_MAX_ATTEMPTS", "valueFrom": {"resourceFieldRef": {"resource": f"requests.{_TRIES}"}}},
+                    # The plugin gives its container all that the server beside it has, and there this is the folder
+                    # of `projectedVolumeTemplate`.
+                    {"name": "PYTHONPATH", "value": "/projected"},
                 ],
                 "resources": resources | {"requests": resources["requests"] | {_TRIES: str(reading.tries)}},
             },

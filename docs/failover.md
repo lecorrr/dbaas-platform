@@ -136,6 +136,7 @@ With every default the machine's death took 68 s instead of 40. These are what c
 | Sentinel gives up on a primary after | 30 s | 5 s | [`sentinel.sh`](../src/dbaas/pod/sentinel.sh) |
 | After an election that led to nothing, a sentinel asks for votes again after | 6 min | 10 s if it saw the primary go, else 30 s | [`sentinel.sh`](../src/dbaas/pod/sentinel.sh) |
 | A primary keeps its log for a replica that is away | as long as it takes | up to a quarter of the disk, and the second site has the rest | [`postgres.py`](../src/dbaas/core/postgres.py) |
+| Whoever asks the second site for a file of PostgreSQL's log turns back after | 60 s | 3 s | [`postgres.py`](../src/dbaas/core/postgres.py) |
 | CloudNativePG asks its plugin for backups | one for all servers | the one on its own server | [`kustomization.yaml`](../deploy/barman-cloud/kustomization.yaml) |
 | That plugin counts as hanging after | never | 15 s | [`kustomization.yaml`](../deploy/barman-cloud/kustomization.yaml) |
 | DNS servers | 1 | 3 | [`install.py`](../src/dbaas_lab/install.py) |

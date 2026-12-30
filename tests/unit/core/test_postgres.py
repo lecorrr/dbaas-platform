@@ -1,3 +1,8 @@
+import os
+import subprocess
+import sys
+from pathlib import Path
+
 import pytest
 from unit.core.examples import NOON, database, identity, pod
 
@@ -13,6 +18,7 @@ from dbaas.core.postgres import (
     log_fails_since,
     mark_lost,
     object_stores,
+    patience,
     platform_secret,
     unfinished,
 )
@@ -202,9 +208,28 @@ def test_only_a_restore_waits_for_a_second_site_that_is_away() -> None:
         *cluster(ORDERS)["spec"]["env"],
         {"name": "AWS_RETRY_MODE", "value": "standard"},
         {"name": "AWS_MAX_ATTEMPTS", "valueFrom": {"resourceFieldRef": {"resource": "requests.ephemeral-storage"}}},
+        {"name": "PYTHONPATH", "value": "/projected"},
     ]
     assert always["resources"]["requests"]["ephemeral-storage"] == "1"
     assert at_a_restore["resources"]["requests"]["ephemeral-storage"] == "100"
+
+
+def test_nobody_tries_for_a_minute_to_reach_a_second_site_that_is_silent(tmp_path: Path) -> None:
+    """A replica cannot become the primary before it has asked there for the next file of the log."""
+    files = patience("shop")
+    assert identity(files) == "v1 ConfigMap shop/second-site"
+    # A server starts without them, too.
+    source = {"configMap": {"name": "second-site", "optional": True}}
+    assert cluster(ORDERS)["spec"]["projectedVolumeTemplate"] == {"sources": [source]}
+    for name, text in files["data"].items():
+        (tmp_path / name).write_text(text)
+    # This is how barman asks for a connection. It has no option for that.
+    program = "from botocore.config import Config; print(Config(read_timeout=10).connect_timeout)"
+    environment = os.environ | {"PYTHONPATH": str(tmp_path)}
+    answer = subprocess.run(
+        [sys.executable, "-c", program], env=environment, capture_output=True, check=True, text=True
+    )
+    assert (answer.stdout, answer.stderr) == ("3\n", "")
 
 
 def test_a_restore_reads_the_same_place_in_more_of_a_hurry() -> None:

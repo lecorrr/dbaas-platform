@@ -73,7 +73,7 @@ drill, and for the checks of their backups.
 | A replica | Nothing | It copies what it missed when it is back | Nothing, unless `dbaas list` still says that it [does not follow](docs/failover.md#when-somebody-has-to-decide) |
 | A disk | A pause, if it was the primary's | Redis copies everything from the others. CloudNativePG waits: an empty disk may be a mistake | [Give up the disk](docs/failover.md#when-somebody-has-to-decide) of a PostgreSQL server |
 | Copying a PostgreSQL to a new server, seven times | Nothing. `dbaas list` says that somebody is needed | CloudNativePG gives up after ten minutes. The other two go on | [Throw away what there is of it](docs/failover.md#when-somebody-has-to-decide) |
-| The second site, or the way there | Nothing. `dbaas backups` says that nothing arrives | After two seconds nobody is led there any more, so nobody waits. The databases keep their log, and give up the history before their disk is full | [Bring it back](docs/backups.md#when-the-second-site-is-away). A new history begins by itself |
+| The second site, or the way there | Nothing. `dbaas backups` says that nothing arrives | After two seconds nobody is led there any more, and whoever is on the way turns back after three. The databases keep their log, and give up the history before their disk is full | [Bring it back](docs/backups.md#when-the-second-site-is-away). A new history begins by itself |
 | The second site, while something is restored | The new database stays `Creating` | It waits for a quarter of an hour. Then it begins anew, and says why, until everything is there | Bring it back |
 | What sends the log beside a primary | Open connections notice nothing. A new one to a PostgreSQL waits for 2 to 3 seconds | Kubernetes starts it again. If it dies again and again, there are 10 seconds in between | Nothing |
 | The plugin for backups hangs | Nothing, unless a PostgreSQL primary dies just then. That failover takes up to 20 seconds longer | Kubernetes asks it something every 5 seconds, and starts it again when three answers are missing | Nothing |
@@ -177,6 +177,12 @@ written by mistake takes room for nine days, and so does a database that was del
 **When the second site does not answer, the platform shuts the way there**, for all at once. Each program has a patience
 of its own, and some have none. *The price:* what is written meanwhile gets there later, and if it is too much, not at
 all. And one program on one server decides for all of them.
+
+**Three seconds for whoever is on that way already.** What sends and fetches the log of a PostgreSQL has no option for
+it, and tries for a minute. So the platform gives it a file that Python runs before every program (`patience` in
+`src/dbaas/core/postgres.py`). With it a failover takes no longer either when the program that shuts the way has died
+together with the primary. *The price:* it changes a value inside somebody else's library. Another version may keep it
+elsewhere, and then only a test in the lab says so.
 
 **No notes about the replicas.** A primary keeps a quarter of its disk for the log that they may still need, and one
 that has missed more reads it at the second site. Notes, which PostgreSQL calls replication slots, were [the way to a

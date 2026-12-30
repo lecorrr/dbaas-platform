@@ -97,8 +97,8 @@ something, and then somebody has to find out what the customer has lost already.
 Then no customer may notice it. Three things see to that:
 
 1. **Nobody waits for it.** When it has not answered for two seconds, the platform shuts the way there, and whoever asks
-   is refused at once. Before that, a planned move of a PostgreSQL took more than 90 seconds, because it wanted to
-   deliver its last file first.
+   is refused at once. Whoever was on the way already turns back after three. Before that, a planned move of a
+   PostgreSQL took [more than 90 seconds](what-the-drills-found.md#the-backup-that-stood-in-the-way-four-times).
 2. **No disk fills up.** PostgreSQL keeps its log until it is delivered, and closes a file only once an hour meanwhile.
    When more than a quarter of the disk is waiting, or another server has become the primary, the platform gives up the
    history, and not the database: from then on the log is thrown away, and `dbaas backups` says so before the first

@@ -88,6 +88,7 @@ def _switch_over(victim: str) -> None:
 
 
 def _switch_over_without_second_site(victim: str) -> None:
+    """At the same moment. Two seconds later nobody is led there any more, and nothing is difficult."""
     second_site.hang()
     _switch_over(victim)
     # The former primary of PostgreSQL has log that nobody takes. It has to come back all the same.
@@ -225,7 +226,7 @@ FAULTS = {
     ),
     "disk-lost": Fault("Both primaries lose their disk with everything on it", _lose_disks, repair_it=_give_up_disk),
     "second-site-hangs": Fault(
-        "The second site hangs, and then both primaries move to another server",
+        "The second site hangs, and at the same moment both primaries move to another server",
         _switch_over_without_second_site,
         repair_it=lambda _: second_site.go_on(),
     ),
