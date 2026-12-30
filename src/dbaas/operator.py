@@ -155,7 +155,8 @@ class Operator:
         try:
             beginning = await self._beginning(database, pods, cluster, is_new=not was_created(before))
             if cluster and beginning.is_new:
-                unfinished = unfinished or "it is not known yet whether it has everything"
+                doubt = "not known yet whether it has everything" if beginning.must_read else "not handed over yet"
+                unfinished = unfinished or f"it is {doubt}"
                 beginning, failure = await self._examine(database, pods, cluster, beginning)
         except NotRestorableError as error:
             unfinished = str(error)
