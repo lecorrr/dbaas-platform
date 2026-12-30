@@ -144,12 +144,15 @@ def extended(archive: Archive, base_backups: Sequence[BaseBackup], mark: Mark, l
         # The last file that a primary has sent may be a note about a base backup, or one from before its own time.
         return archive
     last = _second_before(log.at) if log.transactions == mark.silence else before_the_mark
+    beginnings = [each.first for each in _useful(archive, base_backups, timeline) if each.first]
     if goes_on(archive, timeline):
-        longer = replace(archive.ranges[0], last=max(last, archive.ranges[0].last), marked=mark.at, lsn=mark.lsn)
+        present = archive.ranges[0]
+        # Somebody may have put back a base backup that was taken out.
+        first = min([present.first, *beginnings])
+        longer = replace(present, first=first, last=max(last, present.last), marked=mark.at, lsn=mark.lsn)
         return replace(archive, ranges=(longer, *archive.ranges[1:]))
     # The last primary may have taken a part of its log with it. So a new range begins, with the first base backup that
     # was made since.
-    beginnings = [each.first for each in _useful(archive, base_backups, timeline) if each.first]
     if not beginnings or min(beginnings) > before_the_mark:
         return archive
     return replace(archive, ranges=(Range(min(beginnings), last, timeline, mark.at, mark.lsn), *archive.ranges))

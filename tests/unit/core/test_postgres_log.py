@@ -193,6 +193,18 @@ def test_after_log_was_thrown_away_a_new_range_begins_with_a_base_backup_made_si
     assert order["spec"]["target"] == "primary"
 
 
+def test_a_base_backup_that_was_taken_out_counts_again_when_it_is_put_back() -> None:
+    one, two = base_backup(0 * MINUTE, 7), base_backup(20 * MINUTE, 8)
+    both = extended(EMPTY, [one, two], mark(30 * MINUTE, 8), log(31 * MINUTE, 8))
+    without = kept(both, [two])
+    assert without.ranges[0].first == two.first
+    latest, state = mark(40 * MINUTE, 9), log(41 * MINUTE, 9)
+    assert extended(without, [one, two], latest, state).ranges[0].first == one.first
+    # If something is missing in the log after the first one, only the second one leads to what comes later.
+    with_a_gap = replace(without, whole_from=file(8))
+    assert extended(with_a_gap, [one, two], latest, state).ranges[0].first == two.first
+
+
 def test_a_range_goes_on_if_everything_after_its_last_mark_has_arrived() -> None:
     span = Range(NOON, NOON + 20 * MINUTE, 3, NOON + 20 * MINUTE, "1/14000060")
     last = f"{3:08X}{1:08X}{0x14:08X}"
