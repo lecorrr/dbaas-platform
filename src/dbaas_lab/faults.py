@@ -149,12 +149,13 @@ def _main_process(victim: str, pod: str, container: str) -> str:
 
 def _lose_disks(victim: str) -> None:
     """The files of both primaries are gone, and then the processes that had them open."""
+    # Sentinel's memory was on that disk, too.
+    processes = [*_main_processes(victim), _main_process(victim, roles.primary("carts"), "sentinel")]
     for claim in (roles.primary("orders"), f"data-{roles.primary('carts')}"):
         servers.on(victim, "sh", "-c", f"find {_DISKS}/*_{SHOP}_{claim} -mindepth 1 -delete")
-    # Sentinel's memory was on that disk, too.
-    servers.on(
-        victim, "kill", "-KILL", *_main_processes(victim), _main_process(victim, roles.primary("carts"), "sentinel")
-    )
+    # Once a minute PostgreSQL looks whether its lock file is there, and ends by itself if not.
+    end = "kill -KILL $process || [ ! -e /proc/$process ] || exit 1"
+    servers.on(victim, "sh", "-c", f"for process in {' '.join(processes)}; do {end}; done")
 
 
 def _give_up_disk(victim: str) -> None:

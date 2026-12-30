@@ -1,12 +1,14 @@
 """The order of the steps when something breaks. The drills themselves need the lab."""
 
+import signal
+import subprocess
 from collections.abc import Callable
 from contextlib import nullcontext
 from typing import Any
 
 import pytest
 
-from dbaas_lab import databases, faults, roles, writers
+from dbaas_lab import databases, faults, roles, servers, writers
 from dbaas_lab.faults import Fault
 
 
@@ -53,3 +55,27 @@ def test_what_is_broken_is_repaired_after_ctrl_c_as_well(seen: list[str]) -> Non
     with pytest.raises(KeyboardInterrupt):
         Fault("A server is cut off", cut_off, repair_it=seen.append).carry_out(print)
     assert seen[-1] == "server2"
+
+
+def test_a_primary_may_end_by_itself_when_its_files_are_gone(monkeypatch: pytest.MonkeyPatch) -> None:
+    """PostgreSQL looks for one of them once a minute, and that can be before the drill has ended it."""
+    done: list[str] = []
+    with subprocess.Popen(["/bin/sleep", "60"]) as redis, subprocess.Popen(["/bin/sleep", "60"]) as sentinel:
+        with subprocess.Popen(["/bin/true"]) as postgres:
+            pass
+        processes = {"postgres": postgres, "redis": redis, "sentinel": sentinel}
+
+        def find(_: str, __: str, container: str) -> str:
+            done.append("find")
+            return str(processes[container].pid)
+
+        def on(_: str, *command: str) -> str:
+            done.append("delete" if "-delete" in command[-1] else "end")
+            return "" if done[-1] == "delete" else subprocess.run(command, check=True, text=True).stdout
+
+        monkeypatch.setattr(roles, "primary", lambda database: f"{database}-1")
+        monkeypatch.setattr(faults, "_main_process", find)
+        monkeypatch.setattr(servers, "on", on)
+        faults._lose_disks("server1")
+        assert [redis.wait(5), sentinel.wait(5)] == [-signal.SIGKILL, -signal.SIGKILL]
+    assert done == ["find", "find", "find", "delete", "delete", "end"]
