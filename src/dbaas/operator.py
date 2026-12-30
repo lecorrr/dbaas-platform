@@ -45,8 +45,15 @@ log = logging.getLogger("dbaas.operator")
 # How often everything is written again although no order has changed: somebody may have deleted or edited a part.
 _REPAIR_AFTER = timedelta(seconds=30)
 
-type AskSentinel = Callable[[str, str, str], Awaitable[str | None]]
-type AskPrimary = Callable[[str], Awaitable[set[str] | None]]
+
+@dataclass(frozen=True)
+class Questions:
+    """What the operator asks the servers of a database. The modules `sentinel` and `exporter` do that."""
+
+    # A sentinel, for a database, with a password: the address of the primary.
+    named_primary: Callable[[str, str, str], Awaitable[str | None]]
+    # The primary of a PostgreSQL.
+    followers: Callable[[str], Awaitable[set[str] | None]]
 
 
 @dataclass(frozen=True)
@@ -68,14 +75,12 @@ class Operator:
     def __init__(
         self,
         api: Kubernetes,
-        ask_sentinel: AskSentinel,
-        ask_primary: AskPrimary,
+        ask: Questions,
         in_pods: InPods,
         now: Callable[[], datetime] = lambda: datetime.now(UTC),
     ) -> None:
         self._api = api
-        self._ask_sentinel = ask_sentinel
-        self._ask_primary = ask_primary
+        self._ask = ask
         self._in_pods = in_pods
         self._now = now
         # What was carried out last, and when.
@@ -231,7 +236,7 @@ class Operator:
         primary = next((pod for pod in pods if pod.ready and pod.role is Role.PRIMARY), None)
         if primary is None:
             return pods, unfinished
-        followers = await self._ask_primary(primary.address)
+        followers = await self._ask.followers(primary.address)
         if followers is None:
             return pods, unfinished or "the primary does not say who follows it"
         return postgres.mark_lost(pods, followers), unfinished
@@ -239,7 +244,7 @@ class Operator:
     async def _point_to_primary(self, database: Database, pods: Sequence[Pod], access: RedisAccess) -> None:
         servers = redis.servers(database)
         if database.highly_available:
-            votes = [self._ask_sentinel(address, database.name, access.password) for address in access.addresses]
+            votes = [self._ask.named_primary(each, database.name, access.password) for each in access.addresses]
             address = majority(await asyncio.gather(*votes))
             if address not in access.addresses:
                 # Without a majority nobody knows, and the customer's address stays where it is.
@@ -274,7 +279,7 @@ def pod_scripts() -> dict[str, str]:
 async def _serve() -> None:
     async with kubernetes.from_inside() as api, httpx.AsyncClient(timeout=3) as http:
         in_pods = InPods(pod_scripts(), os.environ["ARCHIVER_IMAGE"])
-        operator = Operator(api, sentinel.named_primary, partial(exporter.followers, http), in_pods)
+        operator = Operator(api, Questions(sentinel.named_primary, partial(exporter.followers, http)), in_pods)
         await rounds.repeat(operator.round)
 
 

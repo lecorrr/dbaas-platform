@@ -1,5 +1,6 @@
 import asyncio
 import copy
+from dataclasses import replace
 from datetime import timedelta
 
 import pytest
@@ -146,7 +147,7 @@ def test_an_operator_that_was_asleep_does_not_carry_out_an_old_decision(orders: 
             assert _sends_its_log(orders)
             return orders.followers[primary]
 
-        slow._ask_primary = answers_after_the_other
+        slow._ask = replace(slow._ask, followers=answers_after_the_other)
         async with asyncio.TaskGroup() as tasks:
             await slow.round(Work(tasks))
 
@@ -261,7 +262,7 @@ def test_an_operator_that_saw_an_older_state_changes_nothing(carts: Platform) ->
                 carts.kubernetes.objects["pods", "shop", f"carts-{server}"] = pod | {"metadata": metadata}
             return carts.sentinels.address(0)
 
-        slow._ask_sentinel = answers_after_the_other
+        slow._ask = replace(slow._ask, named_primary=answers_after_the_other)
         async with asyncio.TaskGroup() as tasks:
             await slow.round(Work(tasks))
 
