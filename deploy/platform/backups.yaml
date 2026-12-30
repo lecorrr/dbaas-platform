@@ -69,13 +69,13 @@ spec:
       securityContext: {runAsNonRoot: true, seccompProfile: {type: RuntimeDefault}}
       containers:
         - name: backups
-          image: dbaas-platform/operator:0.1.0
+          image: dbaas-platform/operator:0.2.0
           command: [python, -m, dbaas.backups]
           env:
             - {name: KUBERNETES_SERVICE_HOST, valueFrom: {fieldRef: {fieldPath: status.hostIP}}}
             - {name: KUBERNETES_SERVICE_PORT, value: "6443"}
             # Fetches what a Redis is restored from.
-            - {name: ARCHIVER_IMAGE, value: "dbaas-platform/archiver:0.1.0"}
+            - {name: ARCHIVER_IMAGE, value: "dbaas-platform/archiver:0.2.0"}
           resources:
             requests: {cpu: 50m, memory: 96Mi}
             limits: {memory: 96Mi}
