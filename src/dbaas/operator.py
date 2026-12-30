@@ -153,7 +153,7 @@ class Operator:
         if database.engine is Engine.POSTGRESQL:
             pods, unfinished = await self._look_into_postgres(pods, cluster)
         try:
-            beginning = await self._beginning(database, cluster, is_new=not was_created(before))
+            beginning = await self._beginning(database, pods, cluster, is_new=not was_created(before))
             if cluster and beginning.is_new:
                 unfinished = unfinished or "it is not known yet whether it has everything"
                 beginning, failure = await self._examine(database, pods, cluster, beginning)
@@ -183,10 +183,13 @@ class Operator:
                 await self._api.evict(database, outdated)
                 log.info("%s/%s: %s is replaced", database.customer, database.name, outdated.name)
 
-    async def _beginning(self, database: Database, cluster: Manifest, *, is_new: bool) -> Beginning:
+    async def _beginning(
+        self, database: Database, pods: Sequence[Pod], cluster: Manifest, *, is_new: bool
+    ) -> Beginning:
         """What the first server of a PostgreSQL begins with. Raises NotRestorableError as long as there is nothing.
 
-        The first server of a Redis finds that out by itself, and this only waits until the second site has it.
+        The first server of a Redis finds that out by itself. Before there is one, this waits until the second site has
+        that moment, and afterwards it does not matter any more whether the archive still offers it.
         """
         if "deletionTimestamp" in cluster.get("metadata", {}):
             raise NotRestorableError("its servers and disks are being deleted")
@@ -196,7 +199,8 @@ class Operator:
             return beginning if is_new else _settled(beginning)
         if database.engine is Engine.POSTGRESQL and not is_new:
             raise NotRestorableError(f"its servers and disks are gone, and {database.archive} has what was on them")
-        if database.origin and is_new:
+        has_begun = database.engine is Engine.REDIS and pods
+        if database.origin and is_new and not has_begun:
             return await self._beginning_at(database, database.origin)
         return postgres.EMPTY
 

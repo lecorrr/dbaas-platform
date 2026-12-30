@@ -83,17 +83,21 @@ def test_nobody_restores_what_belongs_to_another_customer(platform: Platform) ->
     assert status["message"] == "0 of 3 servers ready; there is no archive old-0a1b2c3d"
 
 
-def test_a_restored_redis_does_not_need_the_archive_any_more(platform: Platform) -> None:
+@pytest.mark.parametrize("is_ready", [True, False], ids=["when it is ready", "when its servers have begun"])
+def test_a_restored_redis_does_not_need_the_archive_any_more(platform: Platform, *, is_ready: bool) -> None:
     add_archive(platform, "old-0a1b2c3d", "redis", "8", until="2026-12-01T12:05:00Z")
     platform.kubernetes.order("carts", "redis", "8", restoreFrom={"archive": "old-0a1b2c3d"})
     platform.round()
     platform.start_redis()
-    platform.round()
-    platform.round()
-    assert platform.status("carts")["phase"] == "Ready"
+    if is_ready:
+        platform.round()
+        platform.round()
+        assert platform.status("carts")["phase"] == "Ready"
     del platform.kubernetes.objects["archives", "shop", "old-0a1b2c3d"]
     platform.now += timedelta(minutes=1)
     platform.round()
+    platform.round()
+    assert platform.status("carts")["phase"] == "Ready"
     assert platform.status("carts")["message"] == "3 of 3 servers ready"
 
 
