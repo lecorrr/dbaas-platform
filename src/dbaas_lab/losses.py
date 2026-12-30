@@ -23,7 +23,7 @@ _NEW = "drill-"
 # A minute after the last one PostgreSQL ends the next piece of its log, and only then sends it. This is just before.
 _WORST_MOMENT_AFTER_S = 55
 # That minute and the way to the second site, and with Redis five seconds and the way.
-_MAY_MISS_S = {"postgresql": 70.0, "redis": 15.0}
+MAY_MISS_S = {"postgresql": 70.0, "redis": 15.0}
 
 
 @dataclass(frozen=True)
@@ -115,7 +115,7 @@ def _lose_all_servers(say: Callable[[str], None]) -> dict[str, Restored]:
             databases.contents(engine, name, this_run),
             lost_at=lost_at,
             back_at=min(note.at for note in after[engine] if note.answer == CONFIRMED),
-            may_miss_s=_MAY_MISS_S[engine],
+            may_miss_s=MAY_MISS_S[engine],
         )
         for engine, name in DATABASES.items()
     }

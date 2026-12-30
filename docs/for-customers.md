@@ -1,4 +1,4 @@
-# For customers: what you get, and how your program survives a failover
+# For customers: what you get, how your program survives a failover, and how to get back what is lost
 
 ## What you can order
 
@@ -17,8 +17,12 @@ uv run dbaas create orders --engine postgresql
 uv run dbaas uri orders
 ```
 
+The last one prints the address with the password in it. A program in Kubernetes takes it from the Secret `orders-app`,
+where it is called `uri`, and never from its own pod: Secrets are encrypted there, pods are not, and a copy of both goes
+to the second site every five minutes.
+
 Nobody deletes a database by a slip of the finger: `dbaas unprotect orders` comes before `dbaas delete orders`. After
-that everything is gone, and there is no way back.
+that it is gone, and for a week it can [come back](#how-to-get-back-what-is-lost).
 
 ## Where it is
 
@@ -30,9 +34,9 @@ that everything is gone, and there is no way back.
 Only programs in your own namespace get there. One that has just started is let through after up to two seconds, and
 refused until then.
 
-In PostgreSQL you are the owner of the database `app` and no superuser. It takes 47 connections. If many copies of your
+In PostgreSQL you are the owner of the database `app` and no superuser. It takes 45 connections. If many copies of your
 program run, give each a small pool, and leave a few connections free: the platform needs one to ask how the database
-is.
+is. Up to half of the disk is for PostgreSQL's log, so plan with the other half.
 
 In Redis you may do everything except run the server: no `CONFIG`, no `SHUTDOWN`, no `MIGRATE`. Channels whose name
 begins with an underscore are the platform's: you can listen to them, and not write. If Redis is full, it refuses writes
@@ -86,3 +90,43 @@ After any error, close the connection and open a new one. `orders-rw` leads to t
 | `NOPERM` | This command or this channel is the platform's |
 
 A program that does all this is [`customer.py`](../src/dbaas_lab/customer.py). It is the one that writes in the drills.
+
+## How to get back what is lost
+
+Everything you write also goes to a second site, and every second of the last seven days can come back from there. You
+need nobody for it:
+
+```bash
+uv run dbaas backups
+```
+
+```text
+ARCHIVE          DATABASE  ENGINE         FROM                  UNTIL                 CHECKED               MESSAGE
+carts-5e6f7a8b   carts     redis 8        2026-12-24T09:12:31Z  2026-12-31T14:07:12Z  2026-12-31T09:22:40Z
+orders-0a1b2c3d  orders    postgresql 18  2026-12-24T09:10:02Z  2026-12-31T14:06:55Z  2026-12-31T09:20:18Z
+```
+
+Any second from `FROM` to `UNTIL` can be restored. If a database has two lines, the time between them cannot be chosen.
+Mostly these are one or two minutes in which it got a new primary. Nothing that you wrote in them is missing later.
+`CHECKED` says when the platform has last restored the newest backup and compared it with the one before.
+
+Somebody has deleted a table at 14:03. Order the database as it was before, under a new name:
+
+```bash
+uv run dbaas restore orders --as orders-before --to 2026-12-31T14:02:59Z
+```
+
+That is a new database, beside the old one and with a password of its own. A small one is there after one or two
+minutes. Then look what you need from it: point your program to it, or copy back what is missing. Your old database is
+never touched.
+
+Without `--to` you get everything that has arrived, and of a database that is deleted, take the name in the first
+column. Wait until it says `Ready`. Before that the platform looks whether it really is everything, and if something is
+missing, because the second site is away just then, it throws the new database away and begins anew, with whatever you
+have written there. `dbaas list` says so. If you cannot wait for the end, order a moment before it.
+
+- **The end of what you wrote takes a moment to get there:** up to 70 seconds with PostgreSQL, and up to 15 with Redis.
+  If you ask for a second that is still on its way, the order waits for it.
+- **The time means the end of that second**, and needs its zone, `Z` or `+02:00`.
+- **Redis keys whose time to live is over by now** are gone at once, although they were there at that moment.
+- **What two servers had not confirmed** may be in it or not, as after a failover.

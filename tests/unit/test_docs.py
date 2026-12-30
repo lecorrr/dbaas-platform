@@ -8,6 +8,7 @@ import pytest
 
 from dbaas.cli import _parser
 from dbaas_lab.drills import DRILLS
+from dbaas_lab.losses import MAY_MISS_S
 
 ROOT = Path(__file__).parents[2]
 PAGES = [*ROOT.glob("*.md"), *ROOT.glob("docs/*.md")]
@@ -47,6 +48,12 @@ def test_every_command_exists(page: Path) -> None:
     assert named(r"NAME=([a-z-]+)", page) <= DRILLS.keys()
     commands = next(action.choices for action in _parser()._actions if action.choices)
     assert named(r"\bdbaas ([a-z]+)", page) <= set(commands or [])
+
+
+@pytest.mark.parametrize("name", ["README.md", "README.uk.md", "docs/backups.md", "docs/for-customers.md"])
+def test_the_pages_promise_what_the_drills_hold_to(name: str) -> None:
+    promised = re.findall(r"(?:last|up to|останніх)\s+(\d+)", (ROOT / name).read_text())
+    assert {f"{seconds:.0f}" for seconds in MAY_MISS_S.values()} <= set(promised)
 
 
 def test_the_pipeline_runs_every_drill() -> None:

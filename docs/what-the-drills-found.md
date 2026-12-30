@@ -180,6 +180,31 @@ Now there are no such notes. The primary keeps a quarter of its disk for the log
 server that has missed more reads it at the second site. A database that is stuck works again after `make up`. *After
 that: 19 seconds, like every other death of a primary, and 0 of 2,601 confirmed writes lost.*
 
+## The backup that stood in the way, three times
+
+*`server-dies`, PostgreSQL, with the first version of the backups: no primary for as long as we looked, which was 100
+seconds.*
+
+CloudNativePG leaves backups to a plugin, and asks it before it does anything for a database, a failover included. As
+the plugin is published, one pod of it serves all servers. When that one is on the server that dies, nobody promotes a
+replica until it runs somewhere else. So something that is only there for backups had become the most important program
+of all. Now there is one on every server, and each CloudNativePG asks the one beside it, which dies when it dies itself.
+*After that: 46 seconds, and 41 without any backups.*
+
+*`planned-move` while the second site hung: nobody could write to PostgreSQL for more than 90 seconds.*
+
+A primary that is told to go delivers the end of its log first. A store that is off refuses at once, and that does no
+harm. One that takes the connection and then says nothing keeps the primary waiting, and with it everybody who wants to
+write. That patience is built into the plugin. So the platform asks the store once a second, and after two seconds of
+silence nobody is led there any more. *After that: 12.5 seconds*, and a drill for it, `second-site-hangs`.
+
+*The plugin itself was frozen, and then the primary died: nobody took over for a minute, and then we let the plugin go
+on.*
+
+It was running, its port took every connection, and so Kubernetes called it healthy. CloudNativePG waited for its
+answer, and did nothing else for any database. Now Kubernetes asks it something that it has to answer, and starts it
+again after 15 seconds of silence. *After that: 23 seconds.*
+
 ## The pause that grew
 
 *`primary-hangs`, PostgreSQL: customers had been writing again for long, and after three minutes the old primary was
@@ -207,6 +232,23 @@ questions: what could a customer do on purpose, and an administrator by mistake?
 - **The replica that was preferred too early.** A planned move marked the next primary up to ten seconds before the
   move. If the old one had died just then, the preferred replica would have won, even if the other one had more. Now
   writing stops first, and the mark comes when the next one has everything.
+- **The backups that would have worked for nine days.** With each new primary PostgreSQL begins a new timeline, and
+  writes once where it comes from. A restore to that timeline by its number wants to read this, and the second site lets
+  it expire with everything else. So a primary that is older than nine days would have had backups that nobody can
+  restore, and no test runs that long. Now the restore asks for the latest timeline, which does without. That was tried
+  with such a file taken away.
+- **The restore that ended too early.** Whatever keeps PostgreSQL from fetching the next file of its log, it takes that
+  for the end of the log. The second site was silent for 15 seconds during a restore, and the new database said `Ready`
+  with 8 of 60 rows. Now a restore waits up to a quarter of an hour for an answer, and has to show how far it has read
+  before anybody may use it. *After that: 60 of 60.*
+- **The base backup that hung for ever.** The program that makes it uses two processes, and with much log to send at the
+  same time they needed 206 MiB of the 192 they may take. The kernel ended one of them, the other waited for it, and no
+  base backup came after that. One process is just as fast, and needs 172 MiB of 256.
+- **The Redis that had it only in its memory.** A replica that copies everything from the primary has the old files on
+  its disk until it has written new ones. It could become the primary before that, and then a power cut would have
+  brought the old state back. Now it can only take over once its disk has everything, too.
+- **The rule that went by names.** Nobody may delete the definition of what a database is, because all databases would
+  go with it. A request that deletes everything of a kind at once carries no name, and so it got through.
 
 ## Drills that proved nothing
 

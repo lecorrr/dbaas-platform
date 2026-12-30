@@ -72,7 +72,17 @@ docker exec dbaas-server1 kubectl delete pvc/orders-2 pod/orders-2 -n shop --wai
 **A PostgreSQL replica does not follow the primary**, and `dbaas list` still says so after some minutes. Then it has
 received something that the present primary never got, and can follow nobody any more. The same command makes a new
 copy. Not so if it says that the primary does not say who follows it. Then only the question has failed, for example
-because the customer has used up all connections, and the copies are fine.
+because the customer has used up all connections, and the copies are fine. It can also have been away for longer than
+the primary keeps its log, while the second site was away, too.
+
+**`dbaas list` says `cluster is unrecoverable and needs manual intervention`**, and still names a primary. Then
+CloudNativePG has tried seven times to copy the primary to a new server, and has given up after ten minutes.
+`kubectl get jobs -n shop` says which one that is, for example `orders-2-join`, and `kubectl logs` why. When the reason
+is gone, throw away what there is of that server, and it is made anew. Without its disk the job alone is not enough:
+
+```bash
+docker exec dbaas-server1 kubectl delete job,pvc -n shop -l cnpg.io/instanceName=orders-2
+```
 
 **A server hangs, and nobody knows for how long.** Both databases go on without it. But programs without a time limit of
 their own wait for it as long as it hangs, so switch it off. On a real computer that is the power button, and better a
@@ -125,7 +135,10 @@ With every default the machine's death took 68 s instead of 40. These are what c
 | A process that keeps ending is started again after | up to 5 min | 10 s | [`lab/server.sh`](../lab/server.sh) |
 | Sentinel gives up on a primary after | 30 s | 5 s | [`sentinel.sh`](../src/dbaas/pod/sentinel.sh) |
 | After an election that led to nothing, a sentinel asks for votes again after | 6 min | 10 s if it saw the primary go, else 30 s | [`sentinel.sh`](../src/dbaas/pod/sentinel.sh) |
-| DNS servers | 1 | 3 | [`up.py`](../src/dbaas_lab/up.py) |
+| A primary keeps its log for a replica that is away | as long as it takes | up to a quarter of the disk, and the second site has the rest | [`postgres.py`](../src/dbaas/core/postgres.py) |
+| CloudNativePG asks its plugin for backups | one for all servers | the one on its own server | [`kustomization.yaml`](../deploy/barman-cloud/kustomization.yaml) |
+| That plugin counts as hanging after | never | 15 s | [`kustomization.yaml`](../deploy/barman-cloud/kustomization.yaml) |
+| DNS servers | 1 | 3 | [`install.py`](../src/dbaas_lab/install.py) |
 | Who asks Kubernetes something asks | any server | its own | [`operator.yaml`](../deploy/platform/operator.yaml) |
 
 Shorter is not better for ever. The leases of Kubernetes have to outlast the election of a new etcd leader, or it
