@@ -1,6 +1,7 @@
 """What the platform sees when something is wrong that Kubernetes calls healthy, and what the servers leave behind."""
 
 import json
+from typing import Any
 
 from dbaas_lab import roles, servers
 from dbaas_lab.customers import SHOP
@@ -78,3 +79,19 @@ def test_every_volume_of_a_server_has_a_name() -> None:
     volumes = [mount["Name"] for mounts in of_each for mount in json.loads(mounts) if mount["Type"] == "volume"]
     assert len(volumes) >= len(servers.NAMES)
     assert [name for name in volumes if not name.startswith("dbaas-platform_")] == []
+
+
+def test_a_plugin_that_hangs_is_restarted() -> None:
+    """CloudNativePG asks the one on its server before all that it does. Meanwhile no PostgreSQL gets a new primary."""
+    server = servers.NAMES[0]
+
+    def plugin() -> dict[str, Any]:
+        on_server = ("--selector=app=barman-cloud", f"--field-selector=spec.nodeName={server}")
+        (pod,) = servers.read("pods", "--namespace=cnpg-system", *on_server)["items"]
+        (container,) = pod["status"]["containerStatuses"]
+        return {"id": container["containerID"].partition("://")[2], "ready": container["ready"]}
+
+    before = plugin()["id"]
+    process = json.loads(servers.on(server, "crictl", "inspect", before))["info"]["pid"]
+    servers.on(server, "kill", "-STOP", str(process))
+    wait_until(lambda: plugin()["id"] != before and plugin()["ready"], "there is another one", 40)

@@ -33,6 +33,16 @@ patches:
                   - {name: KUBERNETES_SERVICE_HOST, valueFrom: {fieldRef: {fieldPath: status.hostIP}}}
                   - {name: KUBERNETES_SERVICE_PORT, value: "6443"}
                 readinessProbe: {initialDelaySeconds: 1, periodSeconds: 2}
+                # One that is frozen still accepts connections, and counts as ready. Without this nobody would take over
+                # from a PostgreSQL primary any more until somebody restarts the plugin by hand.
+                livenessProbe:
+                  httpGet: {path: /healthz, port: 8081}
+                  initialDelaySeconds: 10
+                  periodSeconds: 5
+                  timeoutSeconds: 3
+                  failureThreshold: 3
+                  # It would not hear that it shall stop.
+                  terminationGracePeriodSeconds: 1
                 resources:
                   requests: {cpu: 20m, memory: 64Mi}
                   limits: {memory: 128Mi}
