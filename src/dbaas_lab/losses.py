@@ -49,7 +49,7 @@ def _delete_data(say: Callable[[str], None]) -> dict[str, Restored]:
         roles.psql(roles.primary("orders"), "DROP TABLE writes")
         delete_keys = "for _, key in ipairs(redis.call('KEYS', ARGV[1])) do redis.call('DEL', key) end"
         roles.redis_cli(roles.primary("carts"), "EVAL", delete_keys, "0", f"{this_run}:*")
-        say(f"deleted; both are ordered as they were at {moment:%H:%M:%S}")
+        say(f"deleted; both are ordered as they were at {moment:%H:%M:%S} UTC")
         ready_at = databases.as_customer(partial(_restore, moment=moment))
         say("both are there, beside the old ones")
         writers.wait_until_steady(crew, since=time.time())
@@ -59,7 +59,7 @@ def _delete_data(say: Callable[[str], None]) -> dict[str, Restored]:
         found = databases.contents(engine, _NEW + name, this_run)
         # An answer takes less than five seconds.
         if found & {note.key for note in noted[engine] if note.at > lost_at + 5}:
-            raise LabError(f"{_NEW}{name} has writes from after {moment:%H:%M:%S}")
+            raise LabError(f"{_NEW}{name} has writes from after {moment:%H:%M:%S} UTC")
         before = [note for note in noted[engine] if note.at < lost_at]
         results[engine] = restored(before, found, lost_at=lost_at, back_at=ready_at[engine], may_miss_s=0)
     databases.as_customer(_delete_new_ones)

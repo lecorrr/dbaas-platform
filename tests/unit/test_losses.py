@@ -80,7 +80,7 @@ def with_deleted_data(lab: Lab, monkeypatch: pytest.MonkeyPatch) -> Lab:
 def test_deleted_data_is_all_there_until_the_second_before(with_deleted_data: Lab) -> None:
     said: list[str] = []
     results = LOSSES["data-deleted"].carry_out(said.append)
-    assert "deleted; both are ordered as they were at 12:00:29" in said
+    assert "deleted; both are ordered as they were at 12:00:29 UTC" in said
     assert results == {
         "postgresql": Restored(120, confirmed=2, confirmed_lost=0, missing_s=0, may_miss_s=0),
         "redis": Restored(45, confirmed=2, confirmed_lost=0, missing_s=0, may_miss_s=0),
@@ -99,7 +99,7 @@ def test_a_single_write_that_is_missing_after_a_mistake_is_one_too_many(with_del
 
 def test_a_database_that_was_not_put_back_far_enough_is_no_result(with_deleted_data: Lab) -> None:
     with_deleted_data.found |= {"after"}
-    with pytest.raises(LabError, match="drill-orders has writes from after 12:00:29"):
+    with pytest.raises(LabError, match="drill-orders has writes from after 12:00:29 UTC"):
         LOSSES["data-deleted"].carry_out(print)
 
 
