@@ -82,6 +82,11 @@ class Kubernetes:
         """Begins the deletion. The object stays, and its name is taken, until everything that belongs to it is gone."""
         await self._request("DELETE", _path(api_version, kind, namespace, name), {"propagationPolicy": "Foreground"})
 
+    async def delete_unchanged(self, manifest: Manifest) -> None:
+        """Like `delete`. Fails with ConflictError if the object has changed since it was read."""
+        as_read = {"resourceVersion": manifest["metadata"]["resourceVersion"]}
+        await self._request("DELETE", _path_of(manifest), {"propagationPolicy": "Foreground", "preconditions": as_read})
+
     async def merge(self, api_version: str, kind: str, namespace: str, name: str, change: Manifest) -> None:
         """Changes some fields of an object that exists."""
         await self._request("PATCH", _path(api_version, kind, namespace, name), change, "merge-patch+json")

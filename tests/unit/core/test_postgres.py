@@ -8,6 +8,7 @@ from dbaas.core.postgres import (
     Beginning,
     beginning_of,
     cluster,
+    has_failed,
     log_fails_since,
     mark_lost,
     object_stores,
@@ -228,8 +229,10 @@ def test_a_database_begins_empty_unless_the_order_says_otherwise() -> None:
 
 
 def test_only_as_long_as_a_database_is_new_it_says_so() -> None:
-    assert cluster(ORDERS, EMPTY)["metadata"]["annotations"] == {"dbaas.internal/new": "true"}
-    assert cluster(ORDERS, Beginning({}, is_new=False))["metadata"]["annotations"] == {}
+    # Whoever begins anew finds what the last try has sent to the second site.
+    always = {"cnpg.io/skipEmptyWalArchiveCheck": "enabled"}
+    assert cluster(ORDERS, EMPTY)["metadata"]["annotations"] == always | {"dbaas.internal/new": "true"}
+    assert cluster(ORDERS, Beginning({}, is_new=False))["metadata"]["annotations"] == always
 
 
 def test_what_a_database_has_begun_with_stays_as_it_is() -> None:
@@ -242,6 +245,16 @@ def test_what_a_database_has_begun_with_stays_as_it_is() -> None:
 def test_a_database_from_before_there_were_backups_is_not_new() -> None:
     old = {"metadata": {"name": "orders"}, "spec": {"instances": 3, **EMPTY.parts}}
     assert beginning_of(old) == Beginning(EMPTY.parts, is_new=False)
+
+
+def test_cloudnative_pg_says_when_it_does_not_try_again() -> None:
+    phases = {
+        "Cluster in healthy state": False,
+        "Setting up primary": False,
+        "Cluster is unrecoverable and needs manual intervention": True,
+    }
+    assert {phase: has_failed({"status": {"phase": phase}}) for phase in phases} == phases
+    assert not has_failed({})
 
 
 def test_a_move_waits_twenty_seconds_for_the_log_and_not_an_hour() -> None:

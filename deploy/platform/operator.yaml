@@ -17,7 +17,8 @@ rules:
   - {apiGroups: [barmancloud.cnpg.io], resources: [objectstores], verbs: [create, patch]}
   - {apiGroups: [networking.k8s.io], resources: [networkpolicies], verbs: [create, patch]}
   - {apiGroups: [policy], resources: [poddisruptionbudgets], verbs: [create, patch]}
-  - {apiGroups: [postgresql.cnpg.io], resources: [clusters], verbs: [create, list, patch]}
+  # It deletes those that nobody could use yet. deploy/platform/databases.yaml refuses the others.
+  - {apiGroups: [postgresql.cnpg.io], resources: [clusters], verbs: [create, delete, list, patch]}
   # Which base backup a restore begins with.
   - {apiGroups: [postgresql.cnpg.io], resources: [backups], verbs: [list]}
   - {apiGroups: [rbac.authorization.k8s.io], resources: [roles, rolebindings], verbs: [create, patch]}

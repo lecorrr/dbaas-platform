@@ -147,8 +147,10 @@ def test_not_even_an_administrator_does_this_by_mistake(command: tuple[str, ...]
         servers.kubectl(*command, f"--namespace={SHOP}", "--dry-run=server")
 
 
-def test_whoever_throws_away_what_was_restored_for_a_check_cannot_delete_a_database() -> None:
-    account = "--as=system:serviceaccount:dbaas-system:backups"
+@pytest.mark.parametrize("program", ["operator", "backups"])
+def test_whoever_throws_away_what_nobody_uses_cannot_delete_a_database(program: str) -> None:
+    """One of them deletes what has begun wrongly, and the other one what was restored for a check."""
+    account = f"--as=system:serviceaccount:dbaas-system:{program}"
     with pytest.raises(LabError, match="this is a part of a database"):
         servers.kubectl("delete", "cluster", "orders", f"--namespace={SHOP}", "--dry-run=server", account)
 

@@ -8,7 +8,7 @@ from hypothesis import strategies as st
 from unit.core.examples import NOON, database, pod
 
 from dbaas.core.model import Pod, Role
-from dbaas.core.state import Phase, judge, majority, role_changes, was_created
+from dbaas.core.state import Phase, Progress, judge, majority, role_changes, was_created
 
 PRIMARY = pod("carts-0", Role.PRIMARY)
 REPLICAS = [pod("carts-1"), pod("carts-2")]
@@ -68,8 +68,21 @@ def test_phases(pods: list[Pod], before: dict[str, str], phase: Phase, message: 
 def test_servers_that_are_ready_are_not_enough_while_something_is_going_on(
     before: dict[str, str], phase: Phase
 ) -> None:
-    status = judge(database(), [PRIMARY, *REPLICAS], before, NOON, "failing over")
+    status = judge(database(), [PRIMARY, *REPLICAS], before, NOON, Progress("failing over"))
     assert (status["phase"], status["message"]) == (phase, "3 of 3 servers ready; failing over")
+
+
+def test_why_a_database_begins_anew_is_said_until_it_is_ready() -> None:
+    begins_anew = "it begins anew, because the log is torn"
+    failed = judge(database(), [PRIMARY, *REPLICAS], {}, NOON, Progress("looking at it", "the log is torn"))
+    assert (failed["phase"], failed["message"]) == ("Creating", f"3 of 3 servers ready; {begins_anew}")
+    second_try = judge(database(), [], failed, NOON, Progress("setting up primary"))
+    assert second_try["message"] == f"0 of 3 servers ready; setting up primary; {begins_anew}"
+    later = judge(database(), [PRIMARY], second_try, NOON, Progress(failure="the disk is full"))
+    assert later["message"] == "1 of 3 servers ready; it begins anew, because the disk is full"
+    ready = judge(database(), [PRIMARY, *REPLICAS], later, NOON)
+    assert (ready["phase"], ready["message"]) == ("Ready", "3 of 3 servers ready")
+    assert "failure" not in ready
 
 
 def test_a_replica_that_follows_nobody_does_not_count() -> None:

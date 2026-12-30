@@ -23,7 +23,8 @@ def test_a_minute_after_its_creation_a_database_gets_a_base_backup_and_can_be_re
     assert "message" not in site.status
 
 
-def test_as_long_as_a_database_is_new_nothing_of_it_counts(site: Site) -> None:
+def test_as_long_as_a_database_may_begin_anew_nothing_of_it_counts(site: Site) -> None:
+    """The next try sends something else under the same names."""
     metadata = site.kubernetes.get("clusters", "orders")["metadata"]
     metadata["annotations"] = {"dbaas.internal/new": "true"}
     site.pass_time(5 * MINUTES, busy=True)

@@ -1,7 +1,9 @@
 import copy
 from datetime import timedelta
+from typing import Any
 
 import pytest
+from unit.fake_kubernetes import KilledError
 from unit.operator_on_fakes import Platform
 
 
@@ -87,3 +89,93 @@ def test_a_restored_redis_does_not_need_the_archive_any_more(platform: Platform)
     platform.now += timedelta(minutes=1)
     platform.round()
     assert platform.status("carts")["message"] == "3 of 3 servers ready"
+
+
+GIVEN_UP = {"phase": "Cluster is unrecoverable and needs manual intervention"}
+RESTORED: dict[str, Any] = {"restoreFrom": {"archive": "old-0a1b2c3d"}}
+
+
+def with_origin(platform: Platform) -> Platform:
+    add_archive(platform, "old-0a1b2c3d", "postgresql", "18", until="2026-12-01T12:05:00Z")
+    platform.kubernetes.add_base_backup("one", "old-0a1b2c3d", stopped="2026-12-01T11:59:59Z")
+    return platform
+
+
+@pytest.mark.parametrize("origin", [{}, RESTORED], ids=["empty", "restored"])
+def test_a_first_server_that_cannot_be_made_is_tried_again(platform: Platform, origin: dict[str, Any]) -> None:
+    with_origin(platform).kubernetes.order("orders", "postgresql", "18", **origin)
+    platform.round()
+    first = platform.kubernetes.get("clusters", "orders")
+    first["status"] = GIVEN_UP
+    platform.kubernetes.held = {"clusters"}
+    platform.round()
+    why = "it begins anew, because its first server could not be made"
+    assert platform.status("orders")["message"] == f"0 of 3 servers ready; {why}"
+    platform.round()
+    assert platform.status("orders")["message"] == (
+        f"0 of 3 servers ready; its servers and disks are being deleted; {why}"
+    )
+    changes = platform.kubernetes.changes
+    platform.round()
+    assert platform.kubernetes.changes == changes
+    del platform.kubernetes.objects["clusters", "shop", "orders"]
+    platform.round()
+    platform.round()
+    second = platform.kubernetes.get("clusters", "orders")
+    assert (second["spec"], second["metadata"]["annotations"]) == (first["spec"], first["metadata"]["annotations"])
+    assert platform.status("orders")["message"] == f"0 of 3 servers ready; not begun; {why}"
+    platform.start_postgres()
+    platform.round()
+    platform.round()
+    assert platform.status("orders")["message"] == "3 of 3 servers ready"
+
+
+def test_a_database_that_was_ready_once_is_never_thrown_away(platform: Platform) -> None:
+    with_origin(platform).kubernetes.order("orders", "postgresql", "18", **RESTORED)
+    platform.round()
+    notes = platform.kubernetes.get("clusters", "orders")["metadata"]["annotations"]
+    platform.start_postgres()
+    platform.round()
+    platform.round()
+    assert platform.status("orders")["phase"] == "Ready"
+    # One of two operators was asleep, and has described it once more as if it were new. Then everything breaks down.
+    cluster = platform.kubernetes.get("clusters", "orders")
+    cluster["metadata"]["annotations"], cluster["status"] = notes, GIVEN_UP
+    for name in platform.kubernetes.names("pods"):
+        del platform.kubernetes.objects["pods", "shop", name]
+    for _ in range(3):
+        platform.round()
+    assert platform.kubernetes.get("clusters", "orders")["metadata"]["uid"] == cluster["metadata"]["uid"]
+    assert platform.status("orders")["phase"] == "Unavailable"
+
+
+def test_an_operator_killed_after_any_change_begins_anew_all_the_same() -> None:
+    def run(kill_after: int | None) -> Platform:
+        platform = with_origin(Platform())
+        platform.kubernetes.order("orders", "postgresql", "18", **RESTORED)
+
+        def die() -> None:
+            if platform.kubernetes.changes == kill_after:
+                raise KilledError
+
+        platform.kubernetes.after_change = die
+        tries: list[str] = []
+        for _ in range(12):
+            if "orders" in platform.kubernetes.names("clusters"):
+                cluster = platform.kubernetes.get("clusters", "orders")
+                tries += {cluster["metadata"]["uid"]} - set(tries)
+                if len(tries) == 1:
+                    cluster["status"] = GIVEN_UP
+                else:
+                    platform.start_postgres()
+            try:
+                platform.round()
+            except* KilledError:
+                platform.operator = platform.another_operator()
+        assert len(tries) == 2
+        return platform
+
+    unharmed = run(None)
+    assert unharmed.status("orders")["message"] == "3 of 3 servers ready"
+    for change in range(1, unharmed.kubernetes.changes + 1):
+        assert run(change).status("orders") == unharmed.status("orders"), change

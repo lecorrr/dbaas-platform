@@ -130,11 +130,10 @@ class FakeKubernetes:
         elif content_type != "apply-patch+yaml" and key not in self.objects:
             return _refuse(404, f"no {key[2]}")
         old = self.objects.get(key, {"metadata": {}})
-        expected = body.get("metadata", {}).get("resourceVersion")
-        if expected and expected != old["metadata"]["resourceVersion"]:
+        if not _is_as_expected(old, body):
             return _refuse(409, "the object has been modified")
         if request.method == "DELETE":
-            assert body == {"propagationPolicy": "Foreground"}
+            assert body["propagationPolicy"] == "Foreground"
             if old.get("spec", {}).get("deletionProtection"):
                 # As deploy/platform/databases.yaml says.
                 return _refuse(403, f"database {key[2]} is protected")
@@ -222,6 +221,12 @@ def _parse(path: str) -> tuple[str, str, str, str]:
         _, namespace, *parts = parts
     plural, name, subresource, *_ = [*parts, "", ""]
     return plural, namespace, name, subresource
+
+
+def _is_as_expected(old: Manifest, body: Manifest) -> bool:
+    """A request may say which state of the object it is about."""
+    state = body.get("preconditions") or body.get("metadata", {})
+    return "resourceVersion" not in state or state["resourceVersion"] == old["metadata"].get("resourceVersion")
 
 
 def _without(old: Manifest, applied_before: Manifest, applied_now: Manifest) -> Manifest:

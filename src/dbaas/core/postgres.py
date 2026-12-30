@@ -31,7 +31,7 @@ _KUBERNETES_HERE = [
 ]
 _PROBE = {"periodSeconds": 3, "timeoutSeconds": 5, "failureThreshold": 3}
 # On a cluster of which nobody knows yet whether its first server has everything. As long as this is there, its
-# database is not ready.
+# database is not ready, and may be thrown away to begin anew. deploy/platform/databases.yaml relies on it, too.
 _NEW = f"{GROUP}/new"
 # The second site gets whole files of the log only. So one is closed after this time even if it is not full, as soon as
 # there is anything in it. If this site is lost, this is what is lost of the data.
@@ -127,7 +127,8 @@ def cluster(database: Database, beginning: Beginning = EMPTY, delivery: Delivery
 
 
 def _annotations(beginning: Beginning, *, is_given_up: bool) -> dict[str, str]:
-    annotations = {}
+    # Nobody else has an archive of that name. And whoever begins anew finds there what the last try has sent.
+    annotations = {"cnpg.io/skipEmptyWalArchiveCheck": "enabled"}
     if is_given_up:
         # Otherwise CloudNativePG would replace all servers to take the program away that sends the log.
         annotations["cnpg.io/reconcilePodSpec"] = "disabled"
@@ -250,6 +251,11 @@ def unfinished(cluster: Mapping[str, Any]) -> str:
     """
     phase: str = cluster.get("status", {}).get("phase", "not begun")
     return "" if phase == "Cluster in healthy state" else phase[0].lower() + phase[1:]
+
+
+def has_failed(cluster: Mapping[str, Any]) -> bool:
+    """Whether CloudNativePG could not make one of the servers, seven times in ten minutes. It does not try again."""
+    return bool(unfinished(cluster).startswith("cluster is unrecoverable"))
 
 
 def log_fails_since(cluster: Mapping[str, Any]) -> datetime | None:

@@ -8,9 +8,10 @@ from typing import Any
 import httpx
 import pytest
 from unit.core.examples import database
+from unit.fake_kubernetes import FakeKubernetes
 
 from dbaas import kubernetes
-from dbaas.core.model import Pod, Role
+from dbaas.core.model import API_VERSION, Pod, Role
 from dbaas.kubernetes import ConfigError, ConflictError, Kubernetes, KubernetesError, NotFoundError, from_kubeconfig
 
 type Handler = Callable[[httpx.Request], httpx.Response]
@@ -69,6 +70,23 @@ def test_some_fields_of_a_status_are_changed_whoever_has_changed_others() -> Non
     path = "/apis/dbaas.internal/v1alpha1/namespaces/shop/archives/orders-0a1b2c3d/status"
     change = {"status": {"check": {"result": "equal", "message": None}}}
     assert asked == [("PATCH", path, "application/merge-patch+json", change)]
+
+
+def test_what_has_changed_since_it_was_read_is_not_deleted() -> None:
+    kubernetes = FakeKubernetes()
+
+    async def delete_too_late() -> None:
+        async with kubernetes.api() as api:
+            kubernetes.order("orders", "postgresql", "17")
+            [read] = await api.list(API_VERSION, "Database")
+            kubernetes.order("orders", "postgresql", "18")
+            with pytest.raises(ConflictError):
+                await api.delete_unchanged(read)
+            [read_again] = await api.list(API_VERSION, "Database")
+            await api.delete_unchanged(read_again)
+
+    asyncio.run(delete_too_late())
+    assert kubernetes.names("databases") == set()
 
 
 def test_whoever_creates_something_hears_what_it_became() -> None:

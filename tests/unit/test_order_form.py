@@ -5,10 +5,11 @@ from pathlib import Path
 from typing import Any
 
 import yaml
-from unit.core.examples import MADE_BY_CLOUDNATIVE_PG, archive, database
+from unit.core.examples import MADE_BY_CLOUDNATIVE_PG, NOON, archive, database, pod
 
 from dbaas.core import check, customer, redis
-from dbaas.core.model import IMAGES, PLANS, Engine
+from dbaas.core.model import IMAGES, PLANS, Engine, Role
+from dbaas.core.state import Progress, judge
 
 FORM = Path(__file__).parents[2] / "deploy" / "platform" / "databases.yaml"
 
@@ -31,6 +32,14 @@ def test_customers_can_order_exactly_what_the_platform_knows() -> None:
     assert {(Engine.POSTGRESQL, version) for version in postgresql} | {
         (Engine.REDIS, version) for version in redis
     } == IMAGES.keys()
+
+
+def test_kubernetes_forgets_nothing_of_what_the_operator_says() -> None:
+    """It would drop a field that is not in the form, without a word."""
+    status = judge(database(), [pod("carts-0", Role.PRIMARY)], {}, NOON, Progress(failure="its disk is full"))
+    known = order_form()["properties"]["status"]["properties"]
+    assert status.keys() - known.keys() == set()
+    assert status["conditions"][0].keys() == known["conditions"]["items"]["properties"].keys()
 
 
 def parts(engine: Engine) -> set[tuple[str, str, str]]:

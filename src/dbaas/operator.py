@@ -37,7 +37,7 @@ from dbaas.core.model import (
 )
 from dbaas.core.postgres import Beginning
 from dbaas.core.postgres_log import ARCHIVE_LABEL, parse_base_backup
-from dbaas.core.state import Phase, judge, majority, role_changes, was_created
+from dbaas.core.state import Phase, Progress, judge, majority, role_changes, was_created
 from dbaas.kubernetes import ConflictError, Kubernetes, NotFoundError
 from dbaas.rounds import Work
 
@@ -147,20 +147,25 @@ class Operator:
             # Before anything that can fail: a failover does not wait for a repair. But the sentinels of a new database
             # name its primary before that has started, and nobody may write to it earlier than that.
             await self._point_to_primary(database, pods, self._redis[database.uid])
-        unfinished, beginning = "", None
+        unfinished, failure, beginning = "", "", None
         if database.engine is Engine.POSTGRESQL:
             pods, unfinished = await self._look_into_postgres(pods, cluster)
         try:
             beginning = await self._beginning(database, cluster, is_new=not was_created(before))
             if cluster and beginning.is_new:
                 unfinished = unfinished or "it is not known yet whether it has everything"
-                beginning = replace(beginning, is_new=_primary(pods) is None)
+                beginning, failure = _examine(pods, cluster, beginning)
         except NotRestorableError as error:
             unfinished = str(error)
-        status = judge(database, pods, before, self._now(), unfinished)
+        status = judge(database, pods, before, self._now(), Progress(unfinished, failure))
         if status != before:
             await self._api.replace_status(manifest | {"status": status})
             log.info("%s/%s: %s, %s", database.customer, database.name, status["phase"], status["message"])
+        if failure:
+            # When nothing is left of it, it is made once more.
+            await self._api.delete_unchanged(cluster)
+            self._applied.pop(database.uid, None)
+            return
         delivery = archive.parse_archive(its_archive).delivery if its_archive else Delivery.WORKS
         order = (database.generation, delivery, beginning)
         if beginning is not None and self._is_due(database.uid, order):
@@ -181,6 +186,8 @@ class Operator:
 
         The first server of a Redis finds that out by itself, and this only waits until the second site has it.
         """
+        if "deletionTimestamp" in cluster.get("metadata", {}):
+            raise NotRestorableError("its servers and disks are being deleted")
         if cluster:
             beginning = postgres.beginning_of(cluster)
             # One of us that was asleep may have described it once more as if it were new.
@@ -277,6 +284,16 @@ class Operator:
 
 def _primary(pods: Sequence[Pod]) -> Pod | None:
     return next((pod for pod in pods if pod.ready and pod.role is Role.PRIMARY), None)
+
+
+def _examine(pods: Sequence[Pod], cluster: Manifest, beginning: Beginning) -> tuple[Beginning, str]:
+    """Whether the first server of a new PostgreSQL has everything that it shall begin with.
+
+    Returns how to describe the database from now on, and why it has to begin anew, if it has to.
+    """
+    if _primary(pods) is None:
+        return beginning, "its first server could not be made" if postgres.has_failed(cluster) else ""
+    return replace(beginning, is_new=False), ""
 
 
 def pod_scripts() -> dict[str, str]:

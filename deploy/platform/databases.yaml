@@ -83,6 +83,9 @@ spec:
                 observedGeneration: {type: integer, format: int64}
                 phase: {type: string, enum: [Creating, Ready, Degraded, Unavailable]}
                 message: {type: string}
+                failure:
+                  description: Why it had to begin anew. Gone as soon as it is ready.
+                  type: string
                 primary: {type: string}
                 address: {type: string}
                 secret: {type: string}
@@ -203,10 +206,12 @@ spec:
         'system:serviceaccount:kube-system:namespace-controller',
         'system:serviceaccount:cnpg-system:cnpg-manager'])
   validations:
-    # The program that looks after the backups throws away base backups that are too old, and what it has restored for a
-    # check.
+    # The operator throws a database away that nobody could use yet, because something is missing in it. The program that
+    # looks after the backups does that with base backups that are too old, and with what it has restored for a check.
     - expression: >-
-        request.userInfo.username == 'system:serviceaccount:dbaas-system:backups'
+        request.userInfo.username == 'system:serviceaccount:dbaas-system:operator'
+        && 'dbaas.internal/new' in oldObject.metadata.?annotations.orValue({})
+        || request.userInfo.username == 'system:serviceaccount:dbaas-system:backups'
         && oldObject.metadata.ownerReferences.exists(owner, owner.kind == 'Archive')
       message: "this is a part of a database, and goes only together with it: dbaas delete"
 ---

@@ -2,6 +2,7 @@
 
 from collections import Counter
 from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
 from datetime import datetime, timedelta
 from enum import StrEnum
 from typing import Any
@@ -18,6 +19,19 @@ class Phase(StrEnum):
     DEGRADED = "Degraded"
     # Confirms no writes.
     UNAVAILABLE = "Unavailable"
+
+
+@dataclass(frozen=True)
+class Progress:
+    """What there is to know about a database that its pods do not say."""
+
+    # What is still going on. Until that is over it is not ready.
+    unfinished: str = ""
+    # Why it has to begin anew. Then nothing else matters.
+    failure: str = ""
+
+
+_NOTHING = Progress()
 
 
 def majority(votes: Sequence[str | None]) -> str | None:
@@ -40,17 +54,22 @@ def was_created(status: Mapping[str, Any]) -> bool:
 
 
 def judge(
-    database: Database, pods: Sequence[Pod], before: Mapping[str, Any], now: datetime, unfinished: str = ""
+    database: Database, pods: Sequence[Pod], before: Mapping[str, Any], now: datetime, progress: Progress = _NOTHING
 ) -> Manifest:
-    """The new status of a database, from its pods, from the status it had `before`, and from what is still going on."""
+    """The new status of a database, from its pods, from the status it had `before`, and from what else is known."""
     ready = [pod for pod in pods if pod.ready and pod.role and not pod.lost]
     primary = next((pod.name for pod in ready if pod.role is Role.PRIMARY), None)
     phase = _phase(database, ready=len(ready), has_primary=primary is not None, created=was_created(before))
-    if phase is Phase.READY and unfinished:
+    if phase is Phase.READY and progress != _NOTHING:
         phase = Phase.DEGRADED if was_created(before) else Phase.CREATING
-    message = _message(database, pods, now, ready=len(ready), has_primary=primary is not None)
-    if unfinished:
-        message = f"{message}; {unfinished}"
+    # Somebody waits for it, and wants to know why it takes so long. So this stays until it is ready.
+    failure = (progress.failure or before.get("failure", "")) if phase is Phase.CREATING else ""
+    parts = [_message(database, pods, now, ready=len(ready), has_primary=primary is not None)]
+    if progress.unfinished and not progress.failure:
+        parts.append(progress.unfinished)
+    if failure:
+        parts.append(f"it begins anew, because {failure}")
+    message = "; ".join(parts)
     status = {
         "observedGeneration": database.generation,
         "phase": phase.value,
@@ -59,7 +78,7 @@ def judge(
         "secret": database.secret,
         "conditions": [_ready_condition(phase, message, before, now)],
     }
-    return status | ({"primary": primary} if primary else {})
+    return status | {name: value for name, value in (("primary", primary), ("failure", failure)) if value}
 
 
 def _phase(database: Database, *, ready: int, has_primary: bool, created: bool) -> Phase:
