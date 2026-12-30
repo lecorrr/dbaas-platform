@@ -77,10 +77,16 @@ def damage_the_base(session: str) -> None:
 def test_a_postgresql_with_a_damaged_block_on_its_disk(shop: Path) -> None:
     dbaas(shop, "create", NAME, "--engine=postgresql", "--single")
     pod = roles.primary(NAME)
-    # Afterwards PostgreSQL has no reason to write this block once more.
+    # Of the damaged table PostgreSQL has no reason to write the first block once more.
     roles.psql(
-        pod, "CREATE TABLE lab_test AS SELECT generate_series(1, 1000)", "VACUUM (FREEZE) lab_test", "CHECKPOINT"
+        pod,
+        "CREATE TABLE lab_big AS SELECT generate_series(1, 300000)",
+        "CREATE TABLE lab_test AS SELECT generate_series(1, 1000)",
+        "VACUUM (FREEZE) lab_test",
+        "CHECKPOINT",
     )
+    # The check comes to the damage all the same: it gets in, and has more time than the first table needs.
+    roles.psql(pod, "REVOKE CONNECT ON DATABASE app FROM PUBLIC", "ALTER DATABASE app SET statement_timeout = '20ms'")
     file = roles.psql(pod, "SELECT current_setting('data_directory') || '/' || pg_relation_filepath('lab_test')")
     damage = ("sh", "-c", 'printf damaged | dd of="$0" bs=1 seek=8000 conv=notrunc', file)
     servers.kubectl("exec", pod, f"--namespace={SHOP}", "--container=postgres", "--", *damage)

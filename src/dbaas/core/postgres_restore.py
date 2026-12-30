@@ -96,8 +96,8 @@ def scratch(archive: Archive, begins_with: BaseBackup, until: BaseBackup) -> Man
     del spec["plugins"]
     spec |= {"inheritedMetadata": {"labels": metadata["labels"]}, "priorityClassName": check.PRIORITY_CLASS}
     (role,) = spec["managed"]["roles"]
-    # Here the platform may read everything, and only here.
-    role |= {"inRoles": [*role["inRoles"], "pg_read_all_data"], "bypassrls": True}
+    # Here the platform may read everything, and only here. Customers may have let nobody but themselves into it.
+    role |= {"inRoles": [*role["inRoles"], "app", "pg_read_all_data"], "bypassrls": True}
     return {"apiVersion": postgres.CLUSTER_API_VERSION, "kind": "Cluster", "metadata": metadata, "spec": spec}
 
 

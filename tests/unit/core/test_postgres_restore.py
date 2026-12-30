@@ -278,10 +278,10 @@ def test_what_a_check_makes_writes_nothing_to_the_second_site_and_is_the_first_t
 def test_only_in_a_restored_database_the_platform_may_read_what_customers_have_written() -> None:
     backup = BaseBackup("one", NOON, NOON, file(7), "0/7000100", id="one")
     (reader,) = scratch(archive(), backup, backup)["spec"]["managed"]["roles"]
-    assert "pg_read_all_data" in reader["inRoles"]
+    assert {"app", "pg_read_all_data"} <= set(reader["inRoles"])
     assert reader["bypassrls"] is True
     (usual,) = cluster(ORDERS)["spec"]["managed"]["roles"]
-    assert "pg_read_all_data" not in usual["inRoles"]
+    assert not {"app", "pg_read_all_data"} & set(usual["inRoles"])
     assert "bypassrls" not in usual
 
 

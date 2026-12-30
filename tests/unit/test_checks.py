@@ -200,6 +200,15 @@ def test_a_postgresql_that_is_there_but_lets_nobody_in_yet_is_asked_again(orders
     assert (orders.check_of(ORDERS)["result"], orders.check_of(ORDERS)["seconds"]) == ("equal", 46)
 
 
+def test_one_that_never_lets_anybody_in_does_not_hold_the_others_up(orders: Site) -> None:
+    orders.tries_without_answer = 1000
+    orders.round()
+    assert orders.time - NOON == 2 * (40 * SECOND + 2 * MINUTE)
+    check = orders.check_of(ORDERS)
+    assert (check["result"], check["message"]) == ("failed", "second: the role is not there yet")
+    assert orders.leftovers() == set()
+
+
 def test_what_is_different_is_checked_once_more_before_somebody_hears_of_it(orders: Site) -> None:
     orders.contents["id-of-second"] = EIGHT
     orders.round()

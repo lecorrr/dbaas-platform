@@ -23,6 +23,8 @@ log = logging.getLogger("dbaas.checks")
 
 _LOOK_AGAIN_SECONDS = 2
 _GONE_WITHIN = timedelta(minutes=2)
+# CloudNativePG says that a PostgreSQL is ready a little before our role in it has its new password.
+_LETS_US_IN_WITHIN = timedelta(minutes=2)
 # What a backup is restored into.
 _KINDS = {Engine.POSTGRESQL: (postgres.CLUSTER_API_VERSION, "Cluster"), Engine.REDIS: ("v1", "Pod")}
 
@@ -155,10 +157,22 @@ class Checks:
                 await self._pods(archive, began)
                 cluster = await self._api.get(*_KINDS[archive.engine], database.customer, database.name)
                 if not postgres.unfinished(cluster):
-                    with suppress(NoAnswerError):
-                        contents = await self._read_postgres(Access(database.address, password))
-                        return Restored(contents, self._seconds_since(began))
+                    break
                 await self._clock.sleep(_LOOK_AGAIN_SECONDS)
+            contents = await self._read(archive, began, Access(database.address, password))
+            return Restored(contents, self._seconds_since(began))
+
+    async def _read(self, archive: Archive, began: datetime, access: Access) -> Contents:
+        ready = self._clock.now()
+        while True:
+            await self._pods(archive, began)
+            try:
+                return await self._read_postgres(access)
+            except NoAnswerError as error:
+                # Customers can shut their own database. All others wait for the end of this check.
+                if self._clock.now() - ready >= _LETS_US_IN_WITHIN:
+                    raise FailedError(str(error)) from error
+            await self._clock.sleep(_LOOK_AGAIN_SECONDS)
 
     async def _pods(self, archive: Archive, began: datetime) -> list[Manifest]:
         """Raises an error if waiting for them is of no use."""
