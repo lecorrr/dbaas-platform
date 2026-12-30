@@ -66,6 +66,8 @@ def test_it_says_what_the_database_was() -> None:
     assert parse_archive(manifest) == EMPTY
 
 
+# Of Redis, which has no timelines.
+@example([Range(NOON, NOON + timedelta(hours=1))], None, "", Delivery.WORKS, "")
 @example([], Check(NOON, "20261201T120002", Result.FAILED, seconds=0), "", Delivery.WORKS, "")
 @given(
     st.lists(ranges, max_size=3),

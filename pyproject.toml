@@ -94,5 +94,7 @@ only_mutate = [
     "src/dbaas_archiver/session.py",
 ]
 also_copy = ["deploy"]
+# The same examples each time. Otherwise it would depend on chance how many faults are noticed.
+pytest_add_cli_args = ["--hypothesis-profile=ci"]
 pytest_add_cli_args_test_selection = ["tests/unit/core", "tests/unit/archiver"]
 mutate_only_covered_lines = true
