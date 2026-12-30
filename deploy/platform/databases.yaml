@@ -66,8 +66,8 @@ spec:
                     archive:
                       description: The name of an archive in the same namespace.
                       type: string
-                      minLength: 1
                       maxLength: 63
+                      pattern: '^[a-z0-9]([-a-z0-9]*[a-z0-9])?$'
                     time:
                       description: >-
                         Everything until the end of this second is restored. Without it, everything that has arrived at

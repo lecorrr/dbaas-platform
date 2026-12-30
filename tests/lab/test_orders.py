@@ -94,6 +94,7 @@ def order(namespace: str = CLINIC, name: str = "lab-test-archive", **spec: Any) 
 
 def test_a_right_order_is_taken() -> None:
     assert "created" in order()
+    assert "created" in order(restoreFrom={"archive": "orders-0a1b2c3d", "time": "2026-12-01T12:00:00Z"})
 
 
 @pytest.mark.parametrize(
@@ -108,10 +109,12 @@ def test_a_right_order_is_taken() -> None:
         ({"version": "16"}, "versions on offer: postgresql 17 and 18, redis 8"),
         ({"engine": "redis", "version": "18"}, "versions on offer: postgresql 17 and 18, redis 8"),
         ({"namespace": "default"}, "this namespace does not belong to a customer"),
+        # Whoever puts that into an address gets the archive of somebody else.
+        ({"restoreFrom": {"archive": f"../../{SHOP}/archives/orders-0a1b2c3d"}}, "restoreFrom.archive in body should"),
     ],
     ids=lambda each: "-".join(each) if isinstance(each, dict) else "",
 )
-def test_a_wrong_order_is_refused(wrong: dict[str, str], message: str) -> None:
+def test_a_wrong_order_is_refused(wrong: dict[str, Any], message: str) -> None:
     with pytest.raises(LabError, match=message):
         order(**wrong)
 
