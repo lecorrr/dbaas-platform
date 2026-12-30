@@ -124,7 +124,8 @@ spec:
   validationActions: [Deny]
 ---
 # A slip of the finger does not delete a database. Neither does deleting the namespace it is in, which would take away its
-# servers first and only then ask about the database. And what can be restored of it, nobody deletes by hand.
+# servers first and only then ask about the database. And what can be restored of it, nobody deletes by hand, nor the key
+# that it takes.
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicy
 metadata: {name: deletion-protection.dbaas.internal}
@@ -134,6 +135,8 @@ spec:
     resourceRules:
       - {apiGroups: [dbaas.internal], apiVersions: ["*"], operations: [DELETE], resources: [databases, archives]}
       - {apiGroups: [""], apiVersions: [v1], operations: [DELETE], resources: [namespaces]}
+      # In "second-site" is the key with which a customer's backups are encrypted. The second site does not have it.
+      - {apiGroups: [""], apiVersions: [v1], operations: [UPDATE, DELETE], resources: [secrets]}
       # Whoever deletes what a database is deletes all databases, and "kubectl delete -f" on this folder would do it.
       - {apiGroups: [apiextensions.k8s.io], apiVersions: ["*"], operations: [DELETE], resources: [customresourcedefinitions]}
   matchConditions:
@@ -143,6 +146,8 @@ spec:
         request.resource.resource != 'customresourcedefinitions' || oldObject.metadata.name in [
         'archives.dbaas.internal', 'backups.postgresql.cnpg.io',
         'clusters.postgresql.cnpg.io', 'databases.dbaas.internal']
+    - name: no-secrets-but-the-key-to-the-backups
+      expression: request.resource.resource != 'secrets' || oldObject.metadata.name == 'second-site'
     - name: no-namespaces-but-those-of-customers
       expression: >-
         request.resource.resource != 'namespaces'
@@ -167,6 +172,11 @@ spec:
       message: "an archive goes by itself, when nothing can be restored from it any more"
     - expression: request.resource.resource != 'namespaces'
       message: "this namespace belongs to a customer: remove the label dbaas.internal/customer first"
+    - expression: >-
+        request.resource.resource != 'secrets'
+        || request.operation == 'UPDATE' && object.?data.key == oldObject.?data.key
+        || request.userInfo.username == 'system:serviceaccount:kube-system:namespace-controller'
+      message: "without this key nobody can read the backups of this customer any more"
 ---
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicyBinding

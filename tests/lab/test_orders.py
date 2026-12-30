@@ -126,6 +126,8 @@ def test_a_wrong_order_is_refused(wrong: dict[str, str], message: str) -> None:
         (("delete", "crd", "clusters.postgresql.cnpg.io"), "all databases of all customers would go with it"),
         (("delete", "crd", "archives.dbaas.internal"), "all databases of all customers would go with it"),
         (("delete", "archives", "--all"), "an archive goes by itself"),
+        (("delete", "secret", "second-site"), "without this key nobody can read the backups"),
+        (("patch", "secret", "second-site", '--patch={"data": {"key": "bmV3"}}'), "without this key nobody can read"),
         *(
             (("delete", *part), "this is a part of a database")
             for part in (
@@ -153,13 +155,16 @@ def test_not_even_an_administrator_does_this_by_mistake(command: tuple[str, ...]
         ("/apis/apiextensions.k8s.io/v1/customresourcedefinitions", "all databases of all customers would go with it"),
         (f"/apis/dbaas.internal/v1alpha1/namespaces/{SHOP}/archives", "an archive goes by itself"),
         (f"/apis/postgresql.cnpg.io/v1/namespaces/{SHOP}/clusters", "this is a part of a database"),
+        (f"/api/v1/namespaces/{SHOP}/secrets", "without this key nobody can read the backups"),
     ],
     ids=lambda each: each.rpartition("/")[-1] if each.startswith("/") else "",
 )
 def test_nobody_deletes_everything_of_a_kind_at_once(everything: str, message: str) -> None:
     """Such a request has no name in it. "kubectl delete --all" is another one: it deletes one after the other."""
+    # The other Secrets are protected for another reason.
+    only = "metadata.name=second-site" if everything.endswith("/secrets") else ""
     with pytest.raises(LabError, match=message):
-        servers.kubectl("delete", f"--raw={everything}?dryRun=All")
+        servers.kubectl("delete", f"--raw={everything}?dryRun=All&fieldSelector={only}")
 
 
 @pytest.mark.parametrize("program", ["operator", "backups"])
