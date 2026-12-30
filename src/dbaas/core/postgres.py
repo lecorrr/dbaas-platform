@@ -180,7 +180,8 @@ _TRIES = "ephemeral-storage"
 
 def object_stores(customer: str) -> list[Manifest]:
     """How the servers of this customer reach the second site, with this customer's key."""
-    always = {"cpu": "200m", "memory": "192Mi"}
+    # A base backup and a file of the log at the same time need 172 MiB, however large the database is.
+    always = {"cpu": "200m", "memory": "256Mi"}
     # For several files at a time. Nothing else runs in this pod.
     at_a_restore = {"cpu": "200m", "memory": "320Mi"}
     return [
@@ -219,8 +220,13 @@ def _object_store(customer: str, name: str, resources: Manifest, reading: _Readi
                     "archiveAdditionalCommandArgs": ["--read-timeout=10"],
                     "restoreAdditionalCommandArgs": [f"--read-timeout={reading.silence_seconds}"],
                 },
-                # Otherwise a backup waits for the next checkpoint, which takes up to five minutes.
-                "data": {"compression": "zstd", "immediateCheckpoint": True},
+                "data": {
+                    "compression": "zstd",
+                    # Otherwise a backup waits for the next checkpoint, which takes up to five minutes.
+                    "immediateCheckpoint": True,
+                    # The default is two programs that send, which take 34 MiB more and no less time.
+                    "jobs": 1,
+                },
             },
             "instanceSidecarConfiguration": {
                 "env": [

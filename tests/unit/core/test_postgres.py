@@ -143,7 +143,7 @@ def test_the_log_goes_to_the_customers_own_place_at_the_second_site() -> None:
             "archiveAdditionalCommandArgs": ["--read-timeout=10"],
             "restoreAdditionalCommandArgs": ["--read-timeout=3"],
         },
-        "data": {"compression": "zstd", "immediateCheckpoint": True},
+        "data": {"compression": "zstd", "immediateCheckpoint": True, "jobs": 1},
     }
     assert cluster(ORDERS)["spec"]["plugins"] == [
         {
@@ -187,7 +187,7 @@ def test_what_stands_beside_a_server_reserves_all_that_it_may_use() -> None:
     """Otherwise Kubernetes ends the whole server first when a computer runs out of memory."""
     store, _ = object_stores("shop")
     resources = store["spec"]["instanceSidecarConfiguration"]["resources"]
-    assert resources["limits"] == {"cpu": "200m", "memory": "192Mi"}
+    assert resources["limits"] == {"cpu": "200m", "memory": "256Mi"}
     # A number of tries is hidden there.
     assert resources["requests"].pop("ephemeral-storage")
     assert resources["requests"] == resources["limits"]

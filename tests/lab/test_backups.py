@@ -3,6 +3,7 @@
 from datetime import UTC, datetime, timedelta
 
 from dbaas.core.model import DATABASE_LABEL
+from dbaas.core.postgres_log import new_base_backup
 from dbaas_lab import roles, second_site, servers
 from dbaas_lab.customers import SHOP
 from dbaas_lab.databases import archive_of
@@ -47,6 +48,32 @@ def test_a_write_to_a_redis_can_be_restored_a_few_seconds_later() -> None:
     written = datetime.now(UTC)
     wait_until(lambda: archive_of("carts").ranges[0].last >= written, "the write can be restored", 30)
     assert len(names_in(archive_of("carts").name)) > len(before)
+
+
+def test_a_base_backup_goes_through_while_much_is_written() -> None:
+    """One container beside PostgreSQL does both. If it runs out of memory, the server is without an address, too."""
+    primary, many = roles.primary("orders"), "SELECT md5(n::text) AS text FROM generate_series(1, 3000000) n"
+    order = new_base_backup(archive_of("orders"), datetime.now(UTC), "primary")
+    name = order["metadata"]["name"]
+
+    def restarts() -> int:
+        beside = servers.read("pod", primary, f"--namespace={SHOP}")["status"]["initContainerStatuses"]
+        return sum(int(each["restartCount"]) for each in beside)
+
+    def has_ended() -> bool:
+        status = servers.read("backup", name, f"--namespace={SHOP}").get("status", {})
+        assert status.get("phase") != "failed", status["error"]
+        return bool(status.get("phase") == "completed")
+
+    before = restarts()
+    try:
+        roles.psql(primary, f"CREATE TABLE lab_test_much AS {many}")
+        servers.apply(order)
+        roles.psql(primary, f"CREATE TABLE lab_test_more AS {many}")
+        wait_until(has_ended, f"the base backup {name} is there", 60)
+        assert restarts() == before
+    finally:
+        roles.psql(primary, "DROP TABLE IF EXISTS lab_test_much, lab_test_more")
 
 
 def test_kubernetes_ends_everything_else_first_when_memory_runs_out() -> None:
