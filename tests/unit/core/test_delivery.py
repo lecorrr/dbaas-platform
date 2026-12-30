@@ -22,7 +22,7 @@ def log(number: int = 9, *, timeline: int = 3, waiting: int = 0, closes_after: i
     def name(number: int) -> str:
         return f"{timeline:08X}{number:016X}"
 
-    return LogState(NOON, "", name(number - 1), name(number), waiting, closes_after, replicated="")
+    return LogState(NOON, "", name(number - 1), name(number), waiting, closes_after, replicated="", checkpoint=NOON)
 
 
 def decided(before: Archive, log: LogState, fails_since: datetime | None = None, *, is_there: bool = True) -> Archive:

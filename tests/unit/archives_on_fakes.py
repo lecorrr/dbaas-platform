@@ -38,14 +38,20 @@ class Primary:
         # It has just started, and has not looked at the clock since.
         self.overlooks_the_minute = False
         self.checkpoints = 0
-        # The file that its last checkpoint is in. A replica begins a base backup there.
-        self.checkpoint = self.name(5)
+        # Its last checkpoint, and the file that it is in. A replica begins a base backup there. As long as nobody
+        # writes, no other one comes.
+        self.checkpoint, self.checkpoint_at = self.name(5), NOON
+        self.has_changed = False
 
     def name(self, file: int) -> str:
         return f"{self.timeline:08X}00000000{file:08X}"
 
     def write(self) -> None:
         self.last_transaction += 1
+        self.has_changed = True
+        self._use_file()
+
+    def _use_file(self) -> None:
         if self.is_empty:
             self.is_empty, self.opened = False, self._site.now
 
@@ -68,7 +74,7 @@ class Primary:
             sent = self.waiting.pop(0)
             self.archived = "" if sent.endswith(".history") else sent
             if self.closes_after:
-                self._site.log.add(sent)
+                self._site.log[sent] = self._site.now
 
     def move(self) -> None:
         """Another server is the primary now. What the former one had not sent is not its business."""
@@ -86,6 +92,7 @@ class Primary:
             waiting=len(self.waiting),
             closes_after=self.closes_after,
             replicated=f"0/{self.file:X}000070" if self.has_replicas else "",
+            checkpoint=self.checkpoint_at,
         )
 
     async def leave(self, access: Access) -> Mark:
@@ -99,9 +106,15 @@ class Primary:
     async def order_checkpoint(self, access: Access) -> None:
         self._let_in(access)
         self.checkpoints += 1
-        self.checkpoint = self.name(self.file)
+        self.make_checkpoint()
         self.overlooks_the_minute = False
         self.send()
+
+    def make_checkpoint(self) -> None:
+        """It is in the log, too, and so it can be all that there is in a file."""
+        self.checkpoint, self.checkpoint_at = self.name(self.file), self._site.now
+        self.has_changed = False
+        self._use_file()
 
     def _let_in(self, access: Access) -> None:
         assert access == Access("orders-rw.shop.svc", "ours")
@@ -118,11 +131,11 @@ class Site:
         self.kubernetes.get("databases", "orders")["metadata"]["uid"] = "0a1b2c3d-4e5f"
         self._add("secrets", "orders-platform", {"stringData": {"password": "ours"}})
         self._add("clusters", "orders", {"status": {"currentPrimaryTimestamp": f"{NOON.isoformat()}"}})
-        # The second site: whether it answers, whether it takes anything, and the files of the log that it has.
+        # The second site: whether it answers, whether it takes anything, and since when it has which file of the log.
         self.is_reachable = True
         self.is_full = False
         self.operator_sleeps = False
-        self.log: set[str] = set()
+        self.log: dict[str, datetime] = {}
         self.primary = Primary(self)
         # What the archivers of a Redis say. The others do not answer.
         self.reports: dict[str, Report] = {}
@@ -167,8 +180,9 @@ class Site:
             self.round()
             if not self.operator_sleeps:
                 self.carry_out()
-            if (self.now - NOON) % (5 * MINUTES) < step:
-                self.primary.checkpoint = self.primary.name(self.primary.file)
+            if self.primary.has_changed and (self.now - NOON) % (5 * MINUTES) < step:
+                self.primary.make_checkpoint()
+            self.log = {file: sent for file, sent in self.log.items() if self.now - sent <= 9 * DAYS}
             self.primary.send()
             self.judge_delivery()
             self.finish_base_backups()
@@ -203,7 +217,7 @@ class Site:
                 backup["status"] = {"phase": "failed", "error": "no space"}
                 continue
             if backup["spec"]["target"] == "primary":
-                self.primary.checkpoint = self.primary.name(self.primary.file)
+                self.primary.make_checkpoint()
             backup["status"] = {
                 "phase": "completed",
                 "stoppedAt": f"{self.now:%Y-%m-%dT%H:%M:%SZ}",
@@ -237,4 +251,4 @@ class Site:
                 if datetime.fromisoformat(span["from"]) <= complete <= datetime.fromisoformat(span["until"]):
                     first = int(status["beginWal"][8:], 16)
                     needed |= {f"{status['beginWal'][:8]}{file:016X}" for file in range(first, last + 1)}
-        return needed - self.log
+        return needed - self.log.keys()

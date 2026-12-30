@@ -15,6 +15,7 @@ from dbaas.core.postgres_log import (
     comparable,
     extended,
     goes_on,
+    is_checkpoint_old,
     is_file_overdue,
     is_mark_due,
     kept,
@@ -40,9 +41,8 @@ def mark(at: timedelta, number: int = 7, *, timeline: int = 3, silence: str = ""
 
 def log(at: timedelta, number: int = 7, *, transactions: str = "900:900:", closes_after: int = 60) -> LogState:
     """The last file that has arrived is `number`, and PostgreSQL writes the one after it."""
-    return LogState(
-        NOON + at, transactions, file(number), file(number + 1), 0, closes_after, replicated=f"0/{number + 1:X}000028"
-    )
+    present, replicated = file(number + 1), f"0/{number + 1:X}000028"
+    return LogState(NOON + at, transactions, file(number), present, 0, closes_after, replicated, checkpoint=NOON)
 
 
 def base_backup(at: timedelta, number: int = 7, *, timeline: int = 3) -> BaseBackup:
@@ -99,6 +99,10 @@ def test_a_file_with_a_mark_in_it_should_be_closed_after_a_minute() -> None:
     assert not is_file_overdue(marks, log(MINUTE + HOUR + 15 * SECOND, 7, closes_after=3600))
     assert is_file_overdue(marks, log(MINUTE + HOUR + 16 * SECOND, 7, closes_after=3600))
     assert not is_file_overdue([], log(136 * SECOND, 7))
+
+
+def test_a_quiet_database_makes_no_checkpoint_that_a_base_backup_could_begin_with() -> None:
+    assert [is_checkpoint_old(log(age)) for age in (10 * MINUTE, 10 * MINUTE + SECOND)] == [False, True]
 
 
 def test_a_database_can_be_restored_since_its_first_base_backup() -> None:

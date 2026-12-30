@@ -28,6 +28,8 @@ _FILES = 24 * 60
 _LATE = timedelta(seconds=15)
 # No base backup takes that long. Whoever was at it is gone.
 _LONGEST = timedelta(hours=1)
+# PostgreSQL makes one every five minutes, unless nobody has written since the last one.
+_CHECKPOINT_IS_OLD = timedelta(minutes=10)
 
 
 @dataclass(frozen=True)
@@ -60,6 +62,8 @@ class LogState:
     # Up to where a replica has it, too. Empty if none is there just now. If the database shall have none, it is how far
     # the primary itself has got.
     replicated: str
+    # When its last checkpoint was.
+    checkpoint: datetime
 
     @property
     def is_thrown_away(self) -> bool:
@@ -122,6 +126,14 @@ def is_file_overdue(marks: Sequence[Mark], log: LogState) -> bool:
     """
     allowed = timedelta(seconds=log.closes_after) + _LATE
     return any(mark.file == log.present and log.at - mark.at > allowed for mark in marks)
+
+
+def is_checkpoint_old(log: LogState) -> bool:
+    """A replica begins a base backup with the file that the last checkpoint is in, and that file has to outlive it.
+
+    The second site drops both after nine days. If a database was quiet, or switched off, its file is days older.
+    """
+    return log.at - log.checkpoint > _CHECKPOINT_IS_OLD
 
 
 def goes_on(archive: Archive, timeline: int) -> bool:

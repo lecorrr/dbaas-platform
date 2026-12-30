@@ -67,7 +67,7 @@ class Primary:
     def look(self) -> None:
         if self.mark:
             transactions = f"{self.transaction + 1}:{self.transaction + 1}:"
-            state = LogState(self.now, transactions, file(7), file(8), 0, closes_after=60, replicated="0/8000028")
+            state = LogState(self.now, transactions, file(7), file(8), 0, 60, "0/8000028", checkpoint=self.now)
             self.archive = extended(self.archive, self.base_backups, self.mark, state)
 
     def make_base_backup(self) -> None:

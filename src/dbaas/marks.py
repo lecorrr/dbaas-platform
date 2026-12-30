@@ -26,7 +26,8 @@ SELECT statement_timestamp(), pg_catalog.pg_current_snapshot()::text,
            WHEN '' THEN pg_catalog.pg_current_wal_flush_lsn()::text
            ELSE (SELECT coalesce(max(flush_lsn)::text, '') FROM pg_catalog.pg_stat_replication
                  WHERE sync_state IN ('sync', 'quorum'))
-       END
+       END,
+       (SELECT checkpoint_time FROM pg_catalog.pg_control_checkpoint())
 FROM pg_catalog.pg_stat_archiver
 """
 _MARK = """

@@ -44,8 +44,8 @@ def test_the_second_base_backup_can_be_compared_with_the_first_one(site: Site) -
 
 
 def test_nothing_is_written_for_a_database_that_nobody_uses(site: Site) -> None:
-    # It has two base backups by then.
-    site.pass_time(15 * MINUTES)
+    # By then it has two base backups, and its last checkpoint has arrived.
+    site.pass_time(20 * MINUTES)
     marks, files = site.primary.marks, site.primary.archived
     site.pass_time(3 * HOURS, step=1 * MINUTES)
     assert (site.primary.marks, site.primary.archived) == (marks, files)
@@ -100,6 +100,16 @@ def test_an_archive_that_gets_nothing_any_more_says_so(site: Site) -> None:
     site.primary.answers = True
     site.pass_time(1 * MINUTES)
     assert "message" not in site.status
+
+
+def test_as_long_as_a_base_backup_is_offered_the_second_site_has_its_log(site: Site) -> None:
+    """It drops every file after nine days, and nobody makes a checkpoint for a database that nobody uses."""
+    site.pass_time(1 * HOURS)
+    # A long weekend, and the whole computer was switched off.
+    site.now += 3 * DAYS
+    for _ in range(10):
+        site.pass_time(1 * DAYS, step=10 * MINUTES)
+        assert site.missing() == set()
 
 
 def test_a_failover_begins_a_new_range_with_a_base_backup_of_the_new_primary(site: Site) -> None:

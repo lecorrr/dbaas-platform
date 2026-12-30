@@ -153,7 +153,9 @@ class Archives:
             if postgres_log.is_mark_due(marks, base_backups, state):
                 marks.append(await self._log.leave(access))
             order = self._next_base_backup(archive, base_backups, database.cluster, state)
-            if postgres_log.is_file_overdue(marks, state):
+            # The next look orders it. By then the replicas have heard of the new checkpoint.
+            is_too_early = order is not None and postgres_log.is_checkpoint_old(state)
+            if is_too_early or postgres_log.is_file_overdue(marks, state):
                 await self._log.order_checkpoint(access)
         except NoAnswerError as error:
             # It is new, or a failover is going on. If that lasts, the archive says how far behind it is.
@@ -162,7 +164,7 @@ class Archives:
         mark = postgres_log.last_archived(marks, state)
         if mark:
             archive = postgres_log.extended(archive, base_backups, mark, state)
-        return archive, order
+        return archive, None if is_too_early else order
 
     def _decide(self, before: Archive, state: LogState, cluster: Manifest) -> Archive:
         fails_since = postgres.log_fails_since(cluster)
