@@ -121,7 +121,8 @@ class Archives:
             await self._api.delete(API_VERSION, KIND, archive.customer, archive.name)
             log.info("%s/%s: nothing is left to be restored", archive.customer, archive.name)
             return
-        messages = [message if database else "its database is deleted", check.trouble(archive, self._now())]
+        about_checks = check.trouble(archive, self._now(), grows=database is not None)
+        messages = [message if database else "its database is deleted", about_checks]
         status = status_of(archive, "; ".join(filter(None, messages)))
         if status != manifest.get("status", {}):
             await self._api.replace_status(manifest | {"status": status})

@@ -115,11 +115,13 @@ def _differences(by_itself: Contents, with_the_log: Contents) -> str:
     return ""
 
 
-def trouble(archive: Archive, now: datetime) -> str:
-    """What to say about its last check, or nothing."""
+def trouble(archive: Archive, now: datetime, *, grows: bool) -> str:
+    """What to say about its last check, or nothing. If it grows, there is a new backup to check every day."""
     if archive.check and archive.check.result is Result.FAILED:
         return f"the last check of a backup has failed: {archive.check.message}"
     if archive.check and archive.check.result is Result.DIFFERENT:
         return f"a backup is not the same as the one before it with the log: {archive.check.message}"
+    if not archive.comparable or not (grows or _is_unchecked(archive)):
+        return ""
     last = archive.check.at if archive.check else min((each.first for each in archive.ranges), default=now)
-    return "no backup was checked for two days" if archive.comparable and now - last > _FORGOTTEN_AFTER else ""
+    return "no backup was checked for two days" if now - last > _FORGOTTEN_AFTER else ""

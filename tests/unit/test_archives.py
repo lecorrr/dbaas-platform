@@ -143,6 +143,19 @@ def test_a_deleted_database_can_be_restored_for_eight_days(site: Site) -> None:
     assert site.kubernetes.names("archives") == set()
 
 
+@pytest.mark.parametrize("is_deleted", [False, True])
+def test_only_a_database_that_grows_is_checked_every_day(site: Site, is_deleted: bool) -> None:
+    site.pass_time(15 * MINUTES)
+    checked = {"at": f"{site.now:%Y-%m-%dT%H:%M:%SZ}", "backup": site.status["comparable"], "result": "equal"}
+    site.kubernetes.get("archives", "orders-0a1b2c3d")["status"]["check"] = checked
+    if is_deleted:
+        site.kubernetes.objects.pop(("databases", "shop", "orders"))
+        site.kubernetes.objects.pop(("clusters", "shop", "orders"))
+    site.pass_time(2 * DAYS + 1 * HOURS, step=10 * MINUTES)
+    assert site.status["check"]["result"] == "equal"
+    assert site.status["message"] == ("its database is deleted" if is_deleted else "no backup was checked for two days")
+
+
 def test_a_database_that_is_deleted_before_anything_can_be_restored_leaves_nothing_behind(site: Site) -> None:
     site.pass_time(1 * MINUTES + 10 * SECONDS)
     # It is complete. But none of our marks has arrived behind it, and from now on nobody leaves one.

@@ -177,20 +177,28 @@ def test_two_ways_to_the_same_moment_are_compared(with_the_log: Contents, result
 
 
 def test_the_customer_hears_of_a_bad_backup() -> None:
-    assert trouble(checked(NOON), NOON + 2 * DAY) == ""
-    assert trouble(checked(NOON, NEW, Result.FAILED), NOON) == "the last check of a backup has failed: no disk"
-    assert trouble(checked(NOON, NEW, Result.DIFFERENT), NOON) == (
-        "a backup is not the same as the one before it with the log: no disk"
-    )
+    assert trouble(checked(NOON), NOON + 2 * DAY, grows=True) == ""
+    for grows in (True, False):
+        failed, different = (checked(NOON, NEW, result) for result in (Result.FAILED, Result.DIFFERENT))
+        assert trouble(failed, NOON, grows=grows) == "the last check of a backup has failed: no disk"
+        assert trouble(different, NOON, grows=grows) == (
+            "a backup is not the same as the one before it with the log: no disk"
+        )
 
 
 def test_the_customer_hears_when_nobody_checks_any_more() -> None:
     message = "no backup was checked for two days"
-    assert trouble(checked(NOON), NOON + 2 * DAY + MINUTE) == message
+    assert trouble(checked(NOON), NOON + 2 * DAY + MINUTE, grows=True) == message
     unchecked = archive(comparable=NEW, ranges=(Range(NOON + DAY, NOON + DAY), Range(NOON, NOON + HOUR)))
-    assert trouble(unchecked, NOON + 2 * DAY) == ""
-    assert trouble(unchecked, NOON + 2 * DAY + MINUTE) == message
+    assert trouble(unchecked, NOON + 2 * DAY, grows=True) == ""
+    assert trouble(unchecked, NOON + 2 * DAY + MINUTE, grows=True) == message
     # There is nothing to be compared yet, or nothing at all, or nothing any more.
-    assert trouble(archive(ranges=(Range(NOON, NOON),)), NOON + 9 * DAY) == ""
-    assert trouble(archive(), NOON) == ""
-    assert trouble(archive(comparable=NEW), NOON) == ""
+    assert trouble(archive(ranges=(Range(NOON, NOON),)), NOON + 9 * DAY, grows=True) == ""
+    assert trouble(archive(), NOON, grows=True) == ""
+    assert trouble(archive(comparable=NEW), NOON, grows=True) == ""
+
+
+def test_of_a_deleted_database_no_backup_comes_that_somebody_could_check() -> None:
+    late = NOON + 2 * DAY + MINUTE
+    assert trouble(checked(NOON), late, grows=False) == ""
+    assert trouble(checked(NOON, OLD), late, grows=False) == "no backup was checked for two days"
