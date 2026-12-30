@@ -33,6 +33,7 @@ _PROBE = {"periodSeconds": 3, "timeoutSeconds": 5, "failureThreshold": 3}
 # On a cluster of which nobody knows yet whether its first server has everything. As long as this is there, its
 # database is not ready, and may be thrown away to begin anew. deploy/platform/databases.yaml relies on it, too.
 _NEW = f"{GROUP}/new"
+_MUST_READ = f"{GROUP}/must-read"
 # The second site gets whole files of the log only. So one is closed after this time even if it is not full, as soon as
 # there is anything in it. If this site is lost, this is what is lost of the data.
 _CLOSED_AFTER = {
@@ -51,6 +52,8 @@ class Beginning:
 
     # In the words of CloudNativePG.
     parts: Manifest
+    # The last file of the log that it must have read before anybody may use it, or nothing.
+    must_read: str = ""
     # Whether nobody knows yet that it has everything.
     is_new: bool = True
 
@@ -134,17 +137,25 @@ def _annotations(beginning: Beginning, *, is_given_up: bool) -> dict[str, str]:
         annotations["cnpg.io/reconcilePodSpec"] = "disabled"
     if beginning.is_new:
         annotations[_NEW] = "true"
+    if beginning.must_read:
+        annotations[_MUST_READ] = beginning.must_read
     return annotations
 
 
 def beginning_of(cluster: Mapping[str, Any]) -> Beginning:
     """What it was. The archive may be gone by now."""
+    must_read = cluster["metadata"].get("annotations", {}).get(_MUST_READ, "")
     parts = {part: cluster["spec"][part] for part in ("bootstrap", "externalClusters") if part in cluster["spec"]}
-    return Beginning(parts, is_new(cluster))
+    return Beginning(parts, must_read, is_new(cluster))
 
 
 def is_new(cluster: Mapping[str, Any]) -> bool:
     return _NEW in cluster["metadata"].get("annotations", {})
+
+
+def first_server(database: Database) -> str:
+    """The one that CloudNativePG makes from nothing or from a backup. The others are copies of it."""
+    return f"{database.name}-1"
 
 
 @dataclass(frozen=True)

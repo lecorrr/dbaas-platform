@@ -27,6 +27,7 @@ def test_the_core_decides_and_touches_nothing_outside() -> None:
         "enum",
         "hashlib",
         "json",
+        "re",
         "typing",
     }
     assert {name for name in imported("dbaas/core") if not name.startswith("dbaas.core")} <= harmless

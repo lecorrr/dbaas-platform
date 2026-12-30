@@ -11,7 +11,7 @@ from dbaas.connection import Access, NoAnswerError
 type Ask = Callable[[Access], Coroutine[Any, Any, object]]
 
 
-@pytest.mark.parametrize("ask", [marks.look, marks.leave, marks.order_checkpoint, contents.read])
+@pytest.mark.parametrize("ask", [marks.look, marks.leave, marks.files, marks.order_checkpoint, contents.read])
 def test_nobody_waits_for_ever_for_a_postgresql_that_hangs(ask: Ask, monkeypatch: pytest.MonkeyPatch) -> None:
     for module in (marks, contents):
         monkeypatch.setattr(module, "_PATIENCE_SECONDS", 0.2)

@@ -1,6 +1,7 @@
 """What the first server of a PostgreSQL begins with, in the words of CloudNativePG."""
 
-from collections.abc import Mapping, Sequence
+import re
+from collections.abc import Collection, Mapping, Sequence
 from datetime import UTC, datetime
 from typing import Any
 
@@ -8,18 +9,38 @@ from dbaas.core import check, postgres
 from dbaas.core.archive import Archive, NotRestorableError, Range, range_with
 from dbaas.core.model import Database, Manifest
 from dbaas.core.postgres import BACKUP_PLUGIN, STORE_FOR_RESTORES, Beginning
-from dbaas.core.postgres_log import BaseBackup, is_in
+from dbaas.core.postgres_log import BaseBackup, file_at, is_in, number_of, timeline_of
 
 _ORIGIN = "origin"
 # By its number, PostgreSQL would insist on the history of a timeline. That is one file, written when a new primary
 # begins, and the second site drops it after nine days, however long that primary lives. Without it "latest" ends in the
 # timeline of the base backup. A later one leads through there, and has everything that was confirmed.
 _TIMELINE = {"targetTLI": "latest"}
+# The last file of a timeline may have been full only in part.
+_LOG_FILE = re.compile(r"[0-9A-F]{24}(\.partial)?$")
 
 
 def beginning(archive: Archive, base_backups: Sequence[BaseBackup], moment: datetime | None) -> Beginning:
     """Everything until the end of this second. Without one it is everything that has arrived."""
-    return Beginning(_recovery(archive, _target(range_with(archive, moment), base_backups, moment)))
+    span = range_with(archive, moment)
+    parts = _recovery(archive, _target(span, base_backups, moment))
+    # PostgreSQL takes the first file that it does not get for the end of the log, whatever the reason is. If it has to
+    # find a moment, it refuses to begin before that. Otherwise `missing` has to say whether it has read enough.
+    return Beginning(parts, must_read=file_at(span.lsn, span.timeline) if moment is None else "")
+
+
+def missing(files: Collection[str], must_read: str) -> int:
+    """How many files a restored database has not read of the end of its log. It has these files itself.
+
+    Where it has stopped to read, PostgreSQL has begun a timeline of its own, and has thrown away what lay behind that
+    place on the former ones. If it has written much since, the former ones are gone altogether, and its own ones begin
+    later.
+    """
+    found = [name[:24] for name in files if _LOG_FILE.match(name)]
+    own = max(timeline_of(each) for each in found)
+    begins = min(number_of(each) for each in found if timeline_of(each) == own)
+    has_read = max([begins - 1, *(number_of(each) for each in found if timeline_of(each) != own)])
+    return max(0, number_of(must_read) - has_read)
 
 
 def _recovery(archive: Archive, target: Manifest) -> Manifest:

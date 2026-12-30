@@ -1,10 +1,16 @@
+import asyncio
 import copy
+from dataclasses import replace
 from datetime import timedelta
 from typing import Any
 
 import pytest
 from unit.fake_kubernetes import KilledError
-from unit.operator_on_fakes import Platform
+from unit.operator_on_fakes import SPAN, Platform, log_files
+
+from dbaas.connection import Access
+from dbaas.core.model import DATABASE_LABEL, POSTGRES_ROLE_LABEL
+from dbaas.rounds import Work
 
 
 @pytest.fixture
@@ -14,7 +20,7 @@ def platform() -> Platform:
 
 def add_archive(platform: Platform, name: str, engine: str, version: str, *, until: str) -> None:
     """One that begins at noon."""
-    span = {"from": "2026-12-01T12:00:00Z", "until": until, "timeline": 1}
+    span = SPAN | {"from": "2026-12-01T12:00:00Z", "until": until}
     platform.kubernetes.add_archive(name, {"engine": engine, "version": version, "plan": "small"}, [span])
 
 
@@ -179,3 +185,71 @@ def test_an_operator_killed_after_any_change_begins_anew_all_the_same() -> None:
     assert unharmed.status("orders")["message"] == "3 of 3 servers ready"
     for change in range(1, unharmed.kubernetes.changes + 1):
         assert run(change).status("orders") == unharmed.status("orders"), change
+
+
+@pytest.fixture
+def orders(platform: Platform) -> Platform:
+    """A PostgreSQL that shall get everything of an archive. The end of that is in file 9 of its log."""
+    with_origin(platform).kubernetes.order("orders", "postgresql", "18", **RESTORED)
+    platform.round()
+    platform.start_postgres()
+    return platform
+
+
+def test_nobody_gets_a_database_as_long_as_it_is_not_known_whether_its_log_is_complete(orders: Platform) -> None:
+    complete, orders.log_files = orders.log_files, {}
+    for _ in range(3):
+        orders.round()
+    assert orders.status("orders")["phase"] == "Creating"
+    assert orders.status("orders")["message"] == "3 of 3 servers ready; it is not known yet whether it has everything"
+    orders.log_files = complete
+    orders.round()
+    orders.round()
+    assert orders.status("orders")["phase"] == "Ready"
+    assert orders.status("orders")["message"] == "3 of 3 servers ready"
+
+
+def test_a_database_whose_log_has_ended_too_early_begins_anew(orders: Platform) -> None:
+    orders.log_files["address-of-orders-1"] = log_files(last_read=7)
+    orders.round()
+    assert orders.kubernetes.names("clusters") == set()
+    assert orders.status("orders")["phase"] == "Creating"
+    assert orders.status("orders")["message"] == (
+        "3 of 3 servers ready; "
+        "it begins anew, because the second site did not deliver the end of its log (files missing: 2)"
+    )
+    orders.round()
+    orders.log_files["address-of-orders-1"] = log_files(last_read=9)
+    orders.start_postgres()
+    orders.round()
+    orders.round()
+    assert orders.status("orders")["message"] == "3 of 3 servers ready"
+
+
+def test_a_server_that_took_over_too_early_does_not_say_what_the_first_one_has_read(orders: Platform) -> None:
+    orders.kubernetes.add_pod("orders-1", labels={DATABASE_LABEL: "orders", POSTGRES_ROLE_LABEL: "replica"})
+    orders.kubernetes.add_pod("orders-2", labels={DATABASE_LABEL: "orders", POSTGRES_ROLE_LABEL: "primary"})
+    orders.followers = {"address-of-orders-2": {"orders-1", "orders-3"}}
+    orders.log_files["address-of-orders-2"] = log_files(last_read=9)
+    orders.round()
+    assert orders.kubernetes.names("clusters") == set()
+    assert "another server took over before it was known" in orders.status("orders")["message"]
+
+
+def test_an_operator_that_has_looked_at_the_last_try_leaves_the_next_one_alone(orders: Platform) -> None:
+    orders.log_files["address-of-orders-1"] = log_files(last_read=7)
+    slow = orders.another_operator()
+
+    async def one_round() -> None:
+        async def answers_after_the_other(access: Access) -> set[str]:
+            for _ in range(2):
+                async with asyncio.TaskGroup() as tasks:
+                    await orders.operator.round(Work(tasks))
+            return orders.log_files[access.address]
+
+        slow._ask = replace(slow._ask, log_files=answers_after_the_other)
+        async with asyncio.TaskGroup() as tasks:
+            await slow.round(Work(tasks))
+
+    asyncio.run(one_round())
+    assert orders.kubernetes.names("clusters") == {"orders"}

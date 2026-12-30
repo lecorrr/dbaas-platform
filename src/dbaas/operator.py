@@ -9,15 +9,16 @@ import logging
 import os
 import secrets
 from collections import defaultdict
-from collections.abc import Awaitable, Callable, Mapping, Sequence, Set
-from dataclasses import dataclass, replace
+from collections.abc import Awaitable, Callable, Collection, Mapping, Sequence, Set
+from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from functools import partial
 from importlib.resources import files
 
 import httpx
 
-from dbaas import exporter, kubernetes, rounds, sentinel
+from dbaas import exporter, kubernetes, marks, rounds, sentinel
+from dbaas.connection import Access, NoAnswerError
 from dbaas.core import archive, customer, postgres, postgres_restore, redis
 from dbaas.core.archive import Delivery, NotRestorableError
 from dbaas.core.model import (
@@ -49,12 +50,13 @@ _REPAIR_AFTER = timedelta(seconds=30)
 
 @dataclass(frozen=True)
 class Questions:
-    """What the operator asks the servers of a database. The modules `sentinel` and `exporter` do that."""
+    """What the operator asks the servers of a database. The modules `sentinel`, `exporter` and `marks` do that."""
 
     # A sentinel, for a database, with a password: the address of the primary.
     named_primary: Callable[[str, str, str], Awaitable[str | None]]
     # The primary of a PostgreSQL.
     followers: Callable[[str], Awaitable[set[str] | None]]
+    log_files: Callable[[Access], Awaitable[Collection[str]]]
 
 
 @dataclass(frozen=True)
@@ -154,7 +156,7 @@ class Operator:
             beginning = await self._beginning(database, cluster, is_new=not was_created(before))
             if cluster and beginning.is_new:
                 unfinished = unfinished or "it is not known yet whether it has everything"
-                beginning, failure = _examine(pods, cluster, beginning)
+                beginning, failure = await self._examine(database, pods, cluster, beginning)
         except NotRestorableError as error:
             unfinished = str(error)
         status = judge(database, pods, before, self._now(), Progress(unfinished, failure))
@@ -191,7 +193,7 @@ class Operator:
         if cluster:
             beginning = postgres.beginning_of(cluster)
             # One of us that was asleep may have described it once more as if it were new.
-            return replace(beginning, is_new=beginning.is_new and is_new)
+            return beginning if is_new else _settled(beginning)
         if database.engine is Engine.POSTGRESQL and not is_new:
             raise NotRestorableError(f"its servers and disks are gone, and {database.archive} has what was on them")
         if database.origin and is_new:
@@ -213,6 +215,29 @@ class Operator:
             postgres.CLUSTER_API_VERSION, "Backup", labels=label, namespace=database.customer
         )
         return postgres_restore.beginning(found, [parse_base_backup(each) for each in backups], origin.moment)
+
+    async def _examine(
+        self, database: Database, pods: Sequence[Pod], cluster: Manifest, beginning: Beginning
+    ) -> tuple[Beginning, str]:
+        """Whether the first server of a new PostgreSQL has everything that it shall begin with.
+
+        Returns how to describe the database from now on, and why it has to begin anew, if it has to.
+        """
+        primary = _primary(pods)
+        if primary is None:
+            return beginning, "its first server could not be made" if postgres.has_failed(cluster) else ""
+        if beginning.must_read:
+            if primary.name != postgres.first_server(database):
+                return beginning, "another server took over before it was known whether it has everything"
+            secret = await self._api.get("v1", "Secret", database.customer, database.platform_secret)
+            try:
+                files = await self._ask.log_files(Access(primary.address, password_in(secret)))
+            except NoAnswerError:
+                return beginning, ""
+            missing = postgres_restore.missing(files, beginning.must_read)
+            if missing:
+                return beginning, f"the second site did not deliver the end of its log (files missing: {missing})"
+        return _settled(beginning), ""
 
     async def _describe(self, database: Database, beginning: Beginning, delivery: Delivery, cluster: Manifest) -> None:
         """Tells CloudNativePG what to run.
@@ -286,14 +311,8 @@ def _primary(pods: Sequence[Pod]) -> Pod | None:
     return next((pod for pod in pods if pod.ready and pod.role is Role.PRIMARY), None)
 
 
-def _examine(pods: Sequence[Pod], cluster: Manifest, beginning: Beginning) -> tuple[Beginning, str]:
-    """Whether the first server of a new PostgreSQL has everything that it shall begin with.
-
-    Returns how to describe the database from now on, and why it has to begin anew, if it has to.
-    """
-    if _primary(pods) is None:
-        return beginning, "its first server could not be made" if postgres.has_failed(cluster) else ""
-    return replace(beginning, is_new=False), ""
+def _settled(beginning: Beginning) -> Beginning:
+    return Beginning(beginning.parts, is_new=False)
 
 
 def pod_scripts() -> dict[str, str]:
@@ -305,7 +324,8 @@ def pod_scripts() -> dict[str, str]:
 async def _serve() -> None:
     async with kubernetes.from_inside() as api, httpx.AsyncClient(timeout=3) as http:
         in_pods = InPods(pod_scripts(), os.environ["ARCHIVER_IMAGE"])
-        operator = Operator(api, Questions(sentinel.named_primary, partial(exporter.followers, http)), in_pods)
+        ask = Questions(sentinel.named_primary, partial(exporter.followers, http), marks.files)
+        operator = Operator(api, ask, in_pods)
         await rounds.repeat(operator.round)
 
 

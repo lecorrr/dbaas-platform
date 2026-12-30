@@ -5,11 +5,23 @@ from datetime import UTC, datetime
 
 from unit.fake_kubernetes import FakeKubernetes
 
+from dbaas.connection import Access, NoAnswerError
 from dbaas.core.model import DATABASE_LABEL, POSTGRES_ROLE_LABEL, ROLE_LABEL, Manifest
 from dbaas.operator import InPods, Operator, Questions, pod_scripts
 from dbaas.rounds import Work
 
 NOON = datetime(2026, 12, 1, 12, tzinfo=UTC)
+
+
+# The archive of a PostgreSQL with our last mark in file 9 of the log.
+SPAN = {"from": "2026-12-01T11:00:00Z", "until": "2026-12-01T12:05:00Z", "timeline": 1}
+SPAN |= {"marked": "2026-12-01T12:04:00Z", "lsn": "0/9000060"}
+
+
+def log_files(*, last_read: int) -> set[str]:
+    """What a PostgreSQL has that has restored its log up to this file, and has begun one of its own since."""
+    restored = {f"00000001{number:016X}" for number in range(7, last_read + 1)}
+    return restored | {"00000002.history", f"00000002{last_read + 1:016X}"}
 
 
 class Sentinels:
@@ -37,16 +49,24 @@ class Platform:
         self.sentinels = Sentinels(self.kubernetes)
         # Who follows the PostgreSQL primary at an address, or None for no answer.
         self.followers: dict[str, set[str] | None] = {}
+        # The files of its log that the PostgreSQL primary at an address has.
+        self.log_files: dict[str, set[str]] = {}
         self.now = NOON
         self.operator = self.another_operator()
 
     def another_operator(self, *, archiver: str = "archiver:1") -> Operator:
         in_pods = InPods(pod_scripts(), archiver)
-        ask = Questions(self.sentinels.ask, self._followers)
+        ask = Questions(self.sentinels.ask, self._followers, self._log_files)
         return Operator(self.kubernetes.api(), ask, in_pods, lambda: self.now)
 
     async def _followers(self, primary: str) -> set[str] | None:
         return self.followers[primary]
+
+    async def _log_files(self, access: Access) -> set[str]:
+        assert len(access.password) == 48
+        if access.address not in self.log_files:
+            raise NoAnswerError("it does not know this password yet")
+        return self.log_files[access.address]
 
     def round(self, operator: Operator | None = None) -> None:
         async def one_round() -> None:
@@ -68,6 +88,7 @@ class Platform:
             self.kubernetes.add_pod(f"orders-{number}", labels={DATABASE_LABEL: "orders", POSTGRES_ROLE_LABEL: role})
         self.kubernetes.get("clusters", "orders")["status"] = {"phase": "Cluster in healthy state"}
         self.followers = {"address-of-orders-1": {"orders-2", "orders-3"}}
+        self.log_files.setdefault("address-of-orders-1", log_files(last_read=9))
 
     def roles(self) -> list[str]:
         return [self.kubernetes.get("pods", f"carts-{server}")["metadata"]["labels"][ROLE_LABEL] for server in range(3)]

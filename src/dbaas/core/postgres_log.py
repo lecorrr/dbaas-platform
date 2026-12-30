@@ -128,7 +128,7 @@ def goes_on(archive: Archive, timeline: int) -> bool:
     """Whether the log of this timeline makes the newest range longer: from its last mark on, nothing is missing."""
     if not archive.ranges or archive.ranges[0].timeline != timeline:
         return False
-    return not archive.whole_from or _file_at(archive.ranges[0].lsn, timeline) >= archive.whole_from
+    return not archive.whole_from or file_at(archive.ranges[0].lsn, timeline) >= archive.whole_from
 
 
 def _useful(archive: Archive, base_backups: Sequence[BaseBackup], timeline: int) -> list[BaseBackup]:
@@ -185,7 +185,7 @@ def next_base_backup(
         return new_base_backup(archive, now, "primary") if now - primary_since >= _AFTER_A_FAILOVER else None
     last = max(useful, key=lambda each: each.ordered)
     is_time = now - last.ordered >= (_FIRST_IS_ALONE if len(useful) == 1 else _EVERY)
-    is_much = _number(file) - _number(last.file) >= _FILES
+    is_much = number_of(file) - number_of(last.file) >= _FILES
     return new_base_backup(archive, now, "prefer-standby") if is_time or is_much else None
 
 
@@ -271,13 +271,13 @@ def _place(lsn: str) -> tuple[int, int]:
     return int(high or "0", 16), int(low or "0", 16)
 
 
-def _file_at(lsn: str, timeline: int) -> str:
+def file_at(lsn: str, timeline: int) -> str:
     """A file has 16 MiB."""
     high, low = _place(lsn)
     return f"{timeline:08X}{high:08X}{low >> 24:08X}"
 
 
-def _number(file: str) -> int:
+def number_of(file: str) -> int:
     """After the timeline come two more numbers of eight digits, and the second one begins anew after 255."""
     high, low = divmod(int(file[8:], 16), 2**32)
     return high * 256 + low

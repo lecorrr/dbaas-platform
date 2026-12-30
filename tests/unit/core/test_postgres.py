@@ -228,17 +228,22 @@ def test_a_database_begins_empty_unless_the_order_says_otherwise() -> None:
     assert cluster(ORDERS, Beginning(recovery))["spec"] == spec | recovery
 
 
-def test_only_as_long_as_a_database_is_new_it_says_so() -> None:
+def test_only_as_long_as_a_database_is_new_it_says_so_and_what_it_must_have_read() -> None:
     # Whoever begins anew finds what the last try has sent to the second site.
     always = {"cnpg.io/skipEmptyWalArchiveCheck": "enabled"}
-    assert cluster(ORDERS, EMPTY)["metadata"]["annotations"] == always | {"dbaas.internal/new": "true"}
-    assert cluster(ORDERS, Beginning({}, is_new=False))["metadata"]["annotations"] == always
+    file = "000000030000000000000003"
+    for begun, notes in (
+        (EMPTY, {"dbaas.internal/new": "true"}),
+        (Beginning({}, file), {"dbaas.internal/new": "true", "dbaas.internal/must-read": file}),
+        (Beginning({}, is_new=False), {}),
+    ):
+        assert cluster(ORDERS, begun)["metadata"]["annotations"] == always | notes
 
 
 def test_what_a_database_has_begun_with_stays_as_it_is() -> None:
     """The archive may be gone long before the database."""
     recovery: Manifest = {"bootstrap": {"recovery": {"source": "origin"}}, "externalClusters": [{"name": "origin"}]}
-    for begun in (Beginning(recovery), Beginning(recovery, is_new=False), EMPTY):
+    for begun in (Beginning(recovery, "000000030000000000000003"), Beginning(recovery, is_new=False), EMPTY):
         assert beginning_of(cluster(ORDERS, begun)) == begun
 
 

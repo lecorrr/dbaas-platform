@@ -12,7 +12,7 @@ from dbaas.core.archive import Archive, NotRestorableError, NotYetError, Range, 
 from dbaas.core.model import Engine, Manifest
 from dbaas.core.postgres import Beginning, cluster
 from dbaas.core.postgres_log import BaseBackup, LogState, Mark, extended, silence
-from dbaas.core.postgres_restore import beginning, scratch, scratch_database, scratch_secret
+from dbaas.core.postgres_restore import beginning, missing, scratch, scratch_database, scratch_secret
 
 SECOND = timedelta(seconds=1)
 ORDERS = database(name="orders", engine=Engine.POSTGRESQL, version="18", uid="0a1b2c3d-4e5f")
@@ -185,14 +185,20 @@ def test_a_restore_never_begins_before_log_that_was_thrown_away() -> None:
 
 
 def test_without_a_moment_it_is_everything_that_is_there() -> None:
-    whole = archive(ranges=(Range(NOON, NOON + 60 * SECOND, 3, NOON + 50 * SECOND, "0/3000060"),))
-    found = beginning(whole, [base_backup(at * SECOND) for at in (0, 40, 55)], None)
+    whole = archive(ranges=(Range(NOON, NOON + 60 * SECOND, 3, NOON + 50 * SECOND, "1/3000060"),))
+    backups = [base_backup(at * SECOND) for at in (0, 40, 55)]
+    found = beginning(whole, backups, None)
     assert found.parts["bootstrap"]["recovery"] == {
         "source": "origin",
         "database": "app",
         "owner": "app",
         "recoveryTarget": {"backupID": "40", "targetTLI": "latest"},
     }
+    # PostgreSQL takes whatever it does not get for the end. So it is told apart what has to be there.
+    assert found.must_read == "000000030000000100000003"
+    # At a moment it stops only behind that, and otherwise refuses to begin.
+    assert beginning(whole, backups, NOON + 45 * SECOND).must_read == ""
+    assert beginning(whole, backups, NOON + 60 * SECOND).must_read == ""
     with pytest.raises(NotYetError, match="nothing of orders-0a1b2c3d can be restored yet"):
         beginning(EMPTY, [], None)
 
@@ -214,6 +220,34 @@ def test_a_moment_that_nobody_can_reach_is_refused() -> None:
     # It is too old by now, and the archive has not been told yet.
     with pytest.raises(NotRestorableError, match="the base backup for 2026-12-01T12:00:00Z is gone"):
         beginning(whole, [], NOON)
+
+
+def log_files_after(*, first: int, last: int, is_partly_read: bool, written: int) -> list[str]:
+    """What PostgreSQL has of its log when it has restored `last`, or the first part of it, and then written so many."""
+    begins = last if is_partly_read else last + 1
+    restored = [f"{file(number)}.partial" if number == begins else file(number) for number in range(first, last + 1)]
+    own = [file(number, timeline=4) for number in range(begins, begins + written + 3)]
+    # It keeps 16, whatever timeline they are of.
+    oldest = begins + written - 16
+    return ["archive_status", "00000004.history", *(each for each in restored + own if int(each[8:24], 16) >= oldest)]
+
+
+@given(st.integers(1, 40), st.integers(0, 40), st.booleans(), st.integers(0, 12))
+def test_the_files_of_a_restored_database_say_how_much_of_the_log_it_has_read(
+    first: int, count: int, is_partly_read: bool, written: int
+) -> None:
+    last = first + count
+    files = log_files_after(first=first, last=last, is_partly_read=is_partly_read, written=written)
+    assert missing(files, file(last)) == 0
+    assert missing(files, file(first)) == 0
+    assert missing(files, file(last + 1)) == 1
+    assert missing(files, file(last + 7)) == 7
+
+
+def test_what_a_restored_database_has_thrown_away_by_now_is_not_missing() -> None:
+    files = log_files_after(first=1, last=9, is_partly_read=False, written=30)
+    assert file(9) not in files
+    assert missing(files, file(9)) == 0
 
 
 def test_a_check_restores_both_ways_until_the_newest_base_backup_was_complete() -> None:

@@ -9,13 +9,11 @@ from typing import Any
 import httpx
 import pytest
 from unit.fake_kubernetes import KilledError
-from unit.operator_on_fakes import NOON, Platform
+from unit.operator_on_fakes import NOON, SPAN, Platform
 
 from dbaas import disaster_recovery
 from dbaas.core.model import Manifest, archive_name
 from dbaas.disaster_recovery import Failure
-
-SPAN = {"from": "2026-12-01T11:00:00Z", "until": "2026-12-01T12:00:00Z", "timeline": 1}
 
 
 class NeverEndsError(BaseException):

@@ -1,5 +1,6 @@
 """Asks a PostgreSQL about its log, and leaves marks in it."""
 
+from collections.abc import Collection
 from typing import Any
 
 import psycopg
@@ -47,6 +48,13 @@ async def leave(access: Access) -> Mark:
         at, number, lsn = await _ask(connection, _MARK)
         (file,) = await _ask(connection, _FILE)
     return Mark(at, lsn, file, silence(before, int(number)))
+
+
+async def files(access: Access) -> Collection[str]:
+    """The names of the files of its log that it has itself."""
+    async with connect(access, "postgres", _OPTIONS, _PATIENCE_SECONDS) as connection:
+        rows = await connection.execute("SELECT name FROM pg_catalog.pg_ls_waldir()")
+        return {name for (name,) in await rows.fetchall()}
 
 
 async def order_checkpoint(access: Access) -> None:
