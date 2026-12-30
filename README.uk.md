@@ -78,6 +78,10 @@ uv run dbaas create carts --engine redis
 ```
 
 ```bash
+uv run dbaas create orders --engine postgresql
+```
+
+```bash
 uv run dbaas list
 ```
 

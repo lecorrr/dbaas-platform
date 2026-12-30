@@ -106,7 +106,13 @@ uv run dbaas create carts --engine redis
 carts: Creating, 0 of 3 servers ready
 carts: Creating, 2 of 3 servers ready
 carts: Ready, 3 of 3 servers ready
-carts is ready after 12 s. Its address and password: dbaas uri carts
+carts is ready after 13 s. Its address and password: dbaas uri carts
+```
+
+A PostgreSQL takes a minute:
+
+```bash
+uv run dbaas create orders --engine postgresql
 ```
 
 ```bash
