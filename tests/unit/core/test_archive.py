@@ -3,7 +3,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import pytest
-from hypothesis import given
+from hypothesis import example, given
 from hypothesis import strategies as st
 from unit.core.examples import NOON, archive, database, identity
 
@@ -66,6 +66,7 @@ def test_it_says_what_the_database_was() -> None:
     assert parse_archive(manifest) == EMPTY
 
 
+@example([], Check(NOON, "20261201T120002", Result.FAILED, seconds=0), "", Delivery.WORKS, "")
 @given(
     st.lists(ranges, max_size=3),
     st.none() | checks,

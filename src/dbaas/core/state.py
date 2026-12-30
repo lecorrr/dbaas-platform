@@ -63,7 +63,7 @@ def judge(
     if phase is Phase.READY and progress != _NOTHING:
         phase = Phase.DEGRADED if was_created(before) else Phase.CREATING
     # Somebody waits for it, and wants to know why it takes so long. So this stays until it is ready.
-    failure = (progress.failure or before.get("failure", "")) if phase is Phase.CREATING else ""
+    failure = (progress.failure or before.get("failure")) if phase is Phase.CREATING else None
     parts = [_message(database, pods, now, ready=len(ready), has_primary=primary is not None)]
     if progress.unfinished and not progress.failure:
         parts.append(progress.unfinished)

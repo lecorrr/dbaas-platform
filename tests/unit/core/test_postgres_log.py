@@ -14,6 +14,7 @@ from dbaas.core.postgres_log import (
     Mark,
     comparable,
     extended,
+    file_at,
     goes_on,
     is_checkpoint_old,
     is_file_overdue,
@@ -53,6 +54,10 @@ def base_backup(at: timedelta, number: int = 7, *, timeline: int = 3) -> BaseBac
 
 def archive(*ranges: Range) -> Archive:
     return examples.archive(ranges=ranges)
+
+
+def test_a_place_in_the_log_is_in_the_file_that_postgresql_names() -> None:
+    assert file_at("1A/DAFFFFFF", 14) == "0000000E0000001A000000DA"
 
 
 def test_nobody_writes_when_ours_was_the_last_transaction_and_none_was_going_on() -> None:

@@ -248,6 +248,9 @@ def test_what_a_restored_database_has_thrown_away_by_now_is_not_missing() -> Non
     files = log_files_after(first=1, last=9, is_partly_read=False, written=30)
     assert file(9) not in files
     assert missing(files, file(9)) == 0
+    # The first file of its own is the next one after those that it has read.
+    own = [file(number, timeline=4) for number in (10, 11, 12)]
+    assert [missing(own, file(number)) for number in (8, 9, 10, 11)] == [0, 0, 1, 2]
 
 
 def test_a_check_restores_both_ways_until_the_newest_base_backup_was_complete() -> None:
