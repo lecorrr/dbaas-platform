@@ -68,15 +68,20 @@ def keep(file: Path, text: str, mode: int = 0o600) -> None:
     new.replace(file)
 
 
-def wait_until(done: Callable[[], bool], what: str, timeout_s: float = 90) -> None:
+def wait_until(done: Callable[[], bool], what: str, timeout_s: float = 90, *, steady_s: float = 0) -> None:
+    """With `steady_s` it has to stay so for that long."""
     deadline = time.monotonic() + timeout_s
-    reason = "no"
-    while time.monotonic() < deadline:
+    since, reason = None, "no"
+    while (now := time.monotonic()) < deadline:
         try:
-            if done():
-                return
+            if not done():
+                since = None
+            elif since is None:
+                since = now
         except LabError as error:
             # Kubernetes is not there for a moment, or not all of it. The wait goes on, and says so in the end.
-            reason = str(error)
+            since, reason = None, str(error)
+        if since is not None and now - since >= steady_s:
+            return
         time.sleep(0.5)
     raise LabError(f"after {timeout_s:.0f} s still not: {what} ({reason})")

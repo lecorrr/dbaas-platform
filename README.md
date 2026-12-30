@@ -148,7 +148,7 @@ the newest backup and compared it, which takes a quarter of an hour the first ti
 | Command | What it does |
 | --- | --- |
 | `make stop` | Stops everything. The databases stay |
-| `make up` | Goes on from there |
+| `make up` | Goes on from there. After a minute all databases work again |
 | `make purge` | Deletes the servers, their disks, the backups, our images and the keys. The images from the internet stay |
 
 ## Checks

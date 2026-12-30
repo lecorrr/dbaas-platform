@@ -29,6 +29,12 @@ def running() -> list[str]:
     return [server for server in NAMES if container(server) in names]
 
 
+def started() -> dict[str, str]:
+    """When each of them was switched on the last time."""
+    times = run(["docker", "inspect", "--format={{.State.StartedAt}}", *map(container, NAMES)]).split()
+    return dict(zip(NAMES, times, strict=True))
+
+
 def exist() -> bool:
     """Whether there is one at all, on or off."""
     return bool(_volumes())
