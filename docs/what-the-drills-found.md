@@ -212,7 +212,7 @@ silence nobody is led there any more. *After that: 12.5 seconds*, and a drill fo
 At first it had waited until nobody was led there any more, and only then told the primary to go. But a replica asks the
 second site for the next file of the log before it becomes the primary, and in those two seconds it was still let
 through. The program that asks has no option for how long it tries, and by default that is a minute. Now it is three
-seconds, and the drill does not wait any more. *After that: 7 to 18 seconds.*
+seconds, and the drill does not wait any more. *After that: 7 to 19 seconds.*
 
 *The plugin itself was frozen, and then the primary died: nobody took over for a minute, and then we let the plugin go
 on.*
