@@ -132,6 +132,9 @@ class Archives:
 
     async def _follow(self, archive: Archive, base_backups: Sequence[BaseBackup], database: _Database) -> Archive:
         """A PostgreSQL. On the way this leaves a mark and orders a base backup, if they are due."""
+        if not database.cluster or postgres.is_new(database.cluster):
+            # Nobody knows yet whether it stays as it is.
+            return archive
         parsed = parse_database(database.order)
         secret = await self._api.get("v1", "Secret", parsed.customer, parsed.platform_secret)
         access = Access(parsed.address, password_in(secret))

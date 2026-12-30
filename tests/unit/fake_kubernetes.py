@@ -23,6 +23,8 @@ class KilledError(BaseException):
 class FakeKubernetes:
     def __init__(self) -> None:
         self.objects: dict[Key, Manifest] = {}
+        # What was applied last.
+        self._descriptions: dict[Key, Manifest] = {}
         self._numbers = count(1)
         # Called after every request that changed something.
         self.after_change: Callable[[], None] = lambda: None
@@ -140,12 +142,19 @@ class FakeKubernetes:
         elif request.method == "PUT" and subresource == "status":
             stored = self._store(key[0], old | {"status": body["status"]})
         else:
-            stored = self._store(key[0], _merged(old, body))
+            stored = self._store(key[0], _merged(self._still_described(key, old, content_type, body), body))
         if key[0] == "resourcequotas" and "status" not in stored:
             self._count(stored)
         self.changes += 1
         self.after_change()
         return httpx.Response(200, json=stored)
+
+    def _still_described(self, key: Key, old: Manifest, content_type: str, body: Manifest) -> Manifest:
+        """What was applied to an object goes when it is applied once more without that."""
+        if content_type != "apply-patch+yaml":
+            return old
+        before, self._descriptions[key] = self._descriptions.get(key, {}), body
+        return _without(old, before, body)
 
     def _delete(self, key: Key) -> Manifest:
         """Together with everything that belongs to it."""
@@ -154,6 +163,7 @@ class FakeKubernetes:
             gone["metadata"]["deletionTimestamp"] = f"{self.clock():%Y-%m-%dT%H:%M:%SZ}"
             return gone
         del self.objects[key]
+        self._descriptions.pop(key, None)
         for each, manifest in list(self.objects.items()):
             owners = [owner["uid"] for owner in manifest["metadata"].get("ownerReferences", [])]
             if gone["metadata"]["uid"] in owners and each in self.objects:
@@ -212,6 +222,17 @@ def _parse(path: str) -> tuple[str, str, str, str]:
         _, namespace, *parts = parts
     plural, name, subresource, *_ = [*parts, "", ""]
     return plural, namespace, name, subresource
+
+
+def _without(old: Manifest, applied_before: Manifest, applied_now: Manifest) -> Manifest:
+    result = {}
+    for key, value in old.items():
+        before, now = applied_before.get(key), applied_now.get(key)
+        if isinstance(value, dict) and isinstance(before, dict) and isinstance(now, dict):
+            result[key] = _without(value, before, now)
+        elif before is None or now is not None:
+            result[key] = value
+    return result
 
 
 def _merged(old: Manifest, change: Manifest) -> Manifest:

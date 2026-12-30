@@ -151,7 +151,7 @@ def test_a_customer_gets_back_what_was_there_and_has_nothing_to_change(shop: Sho
         # When this database is deleted some day, its passwords go with it.
         assert shop.owners()[f"{name}-app"] == shop.owners()[f"{name}-platform"] == [shop.uid(name)]
     assert "shop/orders: Ready, 3 of 3 servers ready" in shop.news
-    assert "shop/orders is ready after 2 s" in shop.news
+    assert "shop/orders is ready after 3 s" in shop.news
 
 
 def test_whoever_is_killed_after_any_change_is_followed_by_one_that_ends_the_same(

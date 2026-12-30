@@ -23,6 +23,17 @@ def test_a_minute_after_its_creation_a_database_gets_a_base_backup_and_can_be_re
     assert "message" not in site.status
 
 
+def test_as_long_as_a_database_is_new_nothing_of_it_counts(site: Site) -> None:
+    metadata = site.kubernetes.get("clusters", "orders")["metadata"]
+    metadata["annotations"] = {"dbaas.internal/new": "true"}
+    site.pass_time(5 * MINUTES, busy=True)
+    assert site.primary.marks == 0
+    assert site.kubernetes.names("backups") == set()
+    del metadata["annotations"]
+    site.pass_time(5 * MINUTES)
+    assert site.range()[0] > NOON + 5 * MINUTES
+
+
 def test_the_second_base_backup_can_be_compared_with_the_first_one(site: Site) -> None:
     site.pass_time(9 * MINUTES)
     assert "comparable" not in site.status

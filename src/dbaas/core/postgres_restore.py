@@ -7,20 +7,19 @@ from typing import Any
 from dbaas.core import check, postgres
 from dbaas.core.archive import Archive, NotRestorableError, Range, range_with
 from dbaas.core.model import Database, Manifest
-from dbaas.core.postgres import BACKUP_PLUGIN, STORE_FOR_RESTORES
+from dbaas.core.postgres import BACKUP_PLUGIN, STORE_FOR_RESTORES, Beginning
 from dbaas.core.postgres_log import BaseBackup, is_in
 
 _ORIGIN = "origin"
-_PARTS = ("bootstrap", "externalClusters")
 # By its number, PostgreSQL would insist on the history of a timeline. That is one file, written when a new primary
 # begins, and the second site drops it after nine days, however long that primary lives. Without it "latest" ends in the
 # timeline of the base backup. A later one leads through there, and has everything that was confirmed.
 _TIMELINE = {"targetTLI": "latest"}
 
 
-def beginning(archive: Archive, base_backups: Sequence[BaseBackup], moment: datetime | None) -> Manifest:
+def beginning(archive: Archive, base_backups: Sequence[BaseBackup], moment: datetime | None) -> Beginning:
     """Everything until the end of this second. Without one it is everything that has arrived."""
-    return _recovery(archive, _target(range_with(archive, moment), base_backups, moment))
+    return Beginning(_recovery(archive, _target(range_with(archive, moment), base_backups, moment)))
 
 
 def _recovery(archive: Archive, target: Manifest) -> Manifest:
@@ -30,11 +29,6 @@ def _recovery(archive: Archive, target: Manifest) -> Manifest:
         "bootstrap": {"recovery": recovery},
         "externalClusters": [{"name": _ORIGIN, "plugin": {"name": BACKUP_PLUGIN, "parameters": parameters}}],
     }
-
-
-def beginning_of(cluster: Mapping[str, Any]) -> Manifest:
-    """What it was, when the archive may be gone by now."""
-    return {part: cluster["spec"][part] for part in _PARTS if part in cluster["spec"]}
 
 
 def _target(span: Range, base_backups: Sequence[BaseBackup], moment: datetime | None) -> Manifest:
@@ -76,7 +70,7 @@ def scratch(archive: Archive, begins_with: BaseBackup, until: BaseBackup) -> Man
     """It has all that there was when the second base backup was complete."""
     metadata = check.scratch_metadata(archive)
     target = {"backupID": begins_with.id, **_TIMELINE, "targetLSN": until.end}
-    spec = postgres.cluster(scratch_database(archive), _recovery(archive, target))["spec"]
+    spec = postgres.cluster(scratch_database(archive), Beginning(_recovery(archive, target)))["spec"]
     # What it writes itself goes nowhere.
     del spec["plugins"]
     spec |= {"inheritedMetadata": {"labels": metadata["labels"]}, "priorityClassName": check.PRIORITY_CLASS}

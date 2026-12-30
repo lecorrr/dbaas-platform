@@ -10,9 +10,9 @@ from unit.core.examples import NOON, archive, database, identity
 
 from dbaas.core.archive import Archive, NotRestorableError, NotYetError, Range, new_archive, parse_archive, status_of
 from dbaas.core.model import Engine, Manifest
-from dbaas.core.postgres import cluster
+from dbaas.core.postgres import Beginning, cluster
 from dbaas.core.postgres_log import BaseBackup, LogState, Mark, extended, silence
-from dbaas.core.postgres_restore import beginning, beginning_of, scratch, scratch_database, scratch_secret
+from dbaas.core.postgres_restore import beginning, scratch, scratch_database, scratch_secret
 
 SECOND = timedelta(seconds=1)
 ORDERS = database(name="orders", engine=Engine.POSTGRESQL, version="18", uid="0a1b2c3d-4e5f")
@@ -26,6 +26,11 @@ def file(number: int, *, timeline: int = 3) -> str:
 def base_backup(at: timedelta, *, timeline: int = 3) -> BaseBackup:
     """Complete from this second on."""
     return BaseBackup("one", NOON + at, first=NOON + at, file=file(7, timeline=timeline), id=f"{at.seconds}")
+
+
+def target_of(found: Beginning) -> Manifest:
+    target: Manifest = found.parts["bootstrap"]["recovery"]["recoveryTarget"]
+    return target
 
 
 def from_kubernetes(written: Archive) -> Archive:
@@ -72,9 +77,7 @@ class Primary:
 
     def recover(self, moment: datetime) -> list[datetime]:
         """The customers' commits that PostgreSQL has replayed when it stops."""
-        target = beginning(from_kubernetes(self.archive), self.base_backups, moment)["bootstrap"]["recovery"][
-            "recoveryTarget"
-        ]
+        target = target_of(beginning(from_kubernetes(self.archive), self.base_backups, moment))
         if "targetLSN" in target:
             end = int(target["targetLSN"].removeprefix("0/"), 16)
         else:
@@ -112,7 +115,7 @@ def test_a_restore_has_every_commit_until_the_end_of_that_second_and_none_later(
 
 def test_cloudnative_pg_is_told_where_everything_lies() -> None:
     span = Range(NOON, NOON + 60 * SECOND, 3, NOON + 50 * SECOND, "0/3000060")
-    found = beginning(archive(ranges=(span,)), [base_backup(0 * SECOND)], NOON + 7 * SECOND)
+    found = beginning(archive(ranges=(span,)), [base_backup(0 * SECOND)], NOON + 7 * SECOND).parts
     assert found["bootstrap"]["recovery"] == {
         "source": "origin",
         "database": "app",
@@ -132,14 +135,14 @@ def test_after_the_last_mark_nobody_has_written_so_the_restore_stops_there() -> 
     span = Range(NOON, NOON + 60 * SECOND, 3, NOON + 50 * SECOND, "0/3000060")
     for second, expected in {49: "targetTime", 50: "targetLSN", 60: "targetLSN"}.items():
         found = beginning(archive(ranges=(span,)), [base_backup(0 * SECOND)], NOON + second * SECOND)
-        assert expected in found["bootstrap"]["recovery"]["recoveryTarget"]
+        assert expected in target_of(found)
 
 
 def test_the_last_mark_can_only_be_reached_from_a_base_backup_before_it() -> None:
     """Behind the newer one there is no mark yet, although it is complete, too."""
     span = Range(NOON, NOON + 60 * SECOND, 3, NOON + 50 * SECOND, "0/3000060")
     found = beginning(archive(ranges=(span,)), [base_backup(0 * SECOND), base_backup(55 * SECOND)], span.last)
-    assert found["bootstrap"]["recovery"]["recoveryTarget"] == {
+    assert target_of(found) == {
         "backupID": "0",
         "targetTLI": "latest",
         "targetLSN": "0/3000060",
@@ -154,7 +157,7 @@ def test_a_restore_reads_as_little_of_the_log_as_possible() -> None:
         second: beginning(archive(ranges=(new, old)), backups, NOON + second * SECOND)
         for second in (39, 40, 60, 100, 149, 150, 190)
     }
-    targets = {second: each["bootstrap"]["recovery"]["recoveryTarget"] for second, each in chosen.items()}
+    targets = {second: target_of(each) for second, each in chosen.items()}
     assert {second: target["backupID"] for second, target in targets.items()} == {
         39: "0",
         40: "40",
@@ -176,14 +179,15 @@ def test_a_restore_never_begins_before_log_that_was_thrown_away() -> None:
     backups = [base_backup(at * SECOND) for at in (0, 40, 80, 100)]
     for second, expected in {60: "40", 100: "100", 190: "100"}.items():
         found = beginning(both, backups, NOON + second * SECOND)
-        assert found["bootstrap"]["recovery"]["recoveryTarget"]["backupID"] == expected
+        assert target_of(found)["backupID"] == expected
     with pytest.raises(NotRestorableError, match="the base backup for 2026-12-01T12:01:40Z is gone"):
         beginning(both, backups[:3], NOON + 100 * SECOND)
 
 
 def test_without_a_moment_it_is_everything_that_is_there() -> None:
     whole = archive(ranges=(Range(NOON, NOON + 60 * SECOND, 3, NOON + 50 * SECOND, "0/3000060"),))
-    assert beginning(whole, [base_backup(at * SECOND) for at in (0, 40, 55)], None)["bootstrap"]["recovery"] == {
+    found = beginning(whole, [base_backup(at * SECOND) for at in (0, 40, 55)], None)
+    assert found.parts["bootstrap"]["recovery"] == {
         "source": "origin",
         "database": "app",
         "owner": "app",
@@ -198,7 +202,7 @@ def test_nobody_begins_with_a_base_backup_that_was_taken_out_as_bad(moment: date
     """It is still at the second site, and CloudNativePG by itself would take the newest one there."""
     whole = archive(ranges=(Range(NOON, NOON + 60 * SECOND, 3, NOON + 50 * SECOND, "0/3000060"),))
     found = beginning(whole, [base_backup(0 * SECOND)], moment)
-    assert found["bootstrap"]["recovery"]["recoveryTarget"]["backupID"] == "0"
+    assert target_of(found)["backupID"] == "0"
     with pytest.raises(NotRestorableError, match=r"^the base backup for 2026-12-01T12:0[01]:\d\dZ is gone$"):
         beginning(whole, [], moment)
 
@@ -210,13 +214,6 @@ def test_a_moment_that_nobody_can_reach_is_refused() -> None:
     # It is too old by now, and the archive has not been told yet.
     with pytest.raises(NotRestorableError, match="the base backup for 2026-12-01T12:00:00Z is gone"):
         beginning(whole, [], NOON)
-
-
-def test_what_a_database_has_begun_with_stays_as_it_is() -> None:
-    """The archive may be gone long before the database."""
-    recovery: Manifest = {"bootstrap": {"recovery": {"source": "origin"}}, "externalClusters": [{"name": "origin"}]}
-    assert beginning_of({"spec": {"instances": 3, **recovery}}) == recovery
-    assert beginning_of({"spec": {"instances": 3, "bootstrap": {"initdb": {}}}}) == {"bootstrap": {"initdb": {}}}
 
 
 def test_a_check_restores_both_ways_until_the_newest_base_backup_was_complete() -> None:
@@ -249,7 +246,7 @@ def test_only_in_a_restored_database_the_platform_may_read_what_customers_have_w
     (reader,) = scratch(archive(), backup, backup)["spec"]["managed"]["roles"]
     assert "pg_read_all_data" in reader["inRoles"]
     assert reader["bypassrls"] is True
-    (usual,) = cluster(ORDERS, {})["spec"]["managed"]["roles"]
+    (usual,) = cluster(ORDERS)["spec"]["managed"]["roles"]
     assert "pg_read_all_data" not in usual["inRoles"]
     assert "bypassrls" not in usual
 

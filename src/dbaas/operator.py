@@ -10,7 +10,7 @@ import os
 import secrets
 from collections import defaultdict
 from collections.abc import Awaitable, Callable, Mapping, Sequence, Set
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 from functools import partial
 from importlib.resources import files
@@ -35,6 +35,7 @@ from dbaas.core.model import (
     parse_pod,
     password_in,
 )
+from dbaas.core.postgres import Beginning
 from dbaas.core.postgres_log import ARCHIVE_LABEL, parse_base_backup
 from dbaas.core.state import Phase, judge, majority, role_changes, was_created
 from dbaas.kubernetes import ConflictError, Kubernetes, NotFoundError
@@ -151,6 +152,9 @@ class Operator:
             pods, unfinished = await self._look_into_postgres(pods, cluster)
         try:
             beginning = await self._beginning(database, cluster, is_new=not was_created(before))
+            if cluster and beginning.is_new:
+                unfinished = unfinished or "it is not known yet whether it has everything"
+                beginning = replace(beginning, is_new=_primary(pods) is None)
         except NotRestorableError as error:
             unfinished = str(error)
         status = judge(database, pods, before, self._now(), unfinished)
@@ -158,7 +162,7 @@ class Operator:
             await self._api.replace_status(manifest | {"status": status})
             log.info("%s/%s: %s, %s", database.customer, database.name, status["phase"], status["message"])
         delivery = archive.parse_archive(its_archive).delivery if its_archive else Delivery.WORKS
-        order = (database.generation, delivery)
+        order = (database.generation, delivery, beginning)
         if beginning is not None and self._is_due(database.uid, order):
             await self._apply(customer.access_to_password(database))
             outdated = None
@@ -172,21 +176,22 @@ class Operator:
                 await self._api.evict(database, outdated)
                 log.info("%s/%s: %s is replaced", database.customer, database.name, outdated.name)
 
-    async def _beginning(self, database: Database, cluster: Manifest, *, is_new: bool) -> Manifest:
+    async def _beginning(self, database: Database, cluster: Manifest, *, is_new: bool) -> Beginning:
         """What the first server of a PostgreSQL begins with. Raises NotRestorableError as long as there is nothing.
 
         The first server of a Redis finds that out by itself, and this only waits until the second site has it.
         """
         if cluster:
-            # The archive may be gone by now.
-            return postgres_restore.beginning_of(cluster)
+            beginning = postgres.beginning_of(cluster)
+            # One of us that was asleep may have described it once more as if it were new.
+            return replace(beginning, is_new=beginning.is_new and is_new)
         if database.engine is Engine.POSTGRESQL and not is_new:
             raise NotRestorableError(f"its servers and disks are gone, and {database.archive} has what was on them")
         if database.origin and is_new:
             return await self._beginning_at(database, database.origin)
         return postgres.EMPTY
 
-    async def _beginning_at(self, database: Database, origin: Origin) -> Manifest:
+    async def _beginning_at(self, database: Database, origin: Origin) -> Beginning:
         try:
             manifest = await self._api.get(API_VERSION, archive.KIND, database.customer, origin.archive)
         except NotFoundError as error:
@@ -195,14 +200,14 @@ class Operator:
         archive.require_same_kind(found, database)
         if database.engine is Engine.REDIS:
             archive.range_with(found, origin.moment)
-            return {}
+            return postgres.EMPTY
         label = f"{ARCHIVE_LABEL}={found.name}"
         backups = await self._api.list(
             postgres.CLUSTER_API_VERSION, "Backup", labels=label, namespace=database.customer
         )
         return postgres_restore.beginning(found, [parse_base_backup(each) for each in backups], origin.moment)
 
-    async def _describe(self, database: Database, beginning: Manifest, delivery: Delivery, cluster: Manifest) -> None:
+    async def _describe(self, database: Database, beginning: Beginning, delivery: Delivery, cluster: Manifest) -> None:
         """Tells CloudNativePG what to run.
 
         Two of us work at the same time, and one may have been asleep. If it carried out an old decision after the other
@@ -233,7 +238,7 @@ class Operator:
     async def _look_into_postgres(self, pods: list[Pod], cluster: Manifest) -> tuple[list[Pod], str]:
         """Pods that are ready are not a database that is. Here is what else there is to know."""
         unfinished = postgres.unfinished(cluster)
-        primary = next((pod for pod in pods if pod.ready and pod.role is Role.PRIMARY), None)
+        primary = _primary(pods)
         if primary is None:
             return pods, unfinished
         followers = await self._ask.followers(primary.address)
@@ -268,6 +273,10 @@ class Operator:
                 await self._api.create(manifest)
             except ConflictError:
                 continue
+
+
+def _primary(pods: Sequence[Pod]) -> Pod | None:
+    return next((pod for pod in pods if pod.ready and pod.role is Role.PRIMARY), None)
 
 
 def pod_scripts() -> dict[str, str]:

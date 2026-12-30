@@ -39,10 +39,10 @@ def test_what_it_began_with_stays_in_its_description_although_the_archive_goes(p
     before = copy.deepcopy(platform.kubernetes.get("clusters", "orders")["spec"])
     assert before["externalClusters"][0]["plugin"]["parameters"]["serverName"] == "old-0a1b2c3d"
     del platform.kubernetes.objects["archives", "shop", "old-0a1b2c3d"]
+    platform.start_postgres()
     for operator in (platform.operator, platform.another_operator()):
         platform.now += timedelta(minutes=1)
         platform.round(operator)
-        platform.start_postgres()
     assert platform.kubernetes.get("clusters", "orders")["spec"] == before
     assert platform.status("orders")["phase"] == "Ready"
 

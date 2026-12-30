@@ -5,6 +5,8 @@ from dbaas.core.archive import Delivery
 from dbaas.core.model import PLANS, Engine, Manifest, Role
 from dbaas.core.postgres import (
     EMPTY,
+    Beginning,
+    beginning_of,
     cluster,
     log_fails_since,
     mark_lost,
@@ -163,8 +165,8 @@ def test_the_servers_stay_whatever_becomes_of_the_log(delivery: Delivery, closed
     is_given_up = delivery is Delivery.GIVEN_UP
     assert spec["plugins"][0]["enabled"] is not is_given_up
     # Otherwise all servers would be replaced to get rid of the program that sends the log.
-    annotations = {"cnpg.io/reconcilePodSpec": "disabled"} if is_given_up else None
-    assert manifest["metadata"].pop("annotations", None) == annotations
+    annotations = {"cnpg.io/reconcilePodSpec": "disabled"} if is_given_up else {}
+    assert manifest["metadata"].pop("annotations") == usual["metadata"].pop("annotations") | annotations
     # And nothing else is different.
     del usual["spec"]["postgresql"]["parameters"]["archive_timeout"]
     spec["plugins"][0]["enabled"] = True
@@ -222,7 +224,24 @@ def test_a_database_begins_empty_unless_the_order_says_otherwise() -> None:
     assert spec["bootstrap"] == {"initdb": {"database": "app", "owner": "app", "dataChecksums": True}}
     assert "externalClusters" not in spec
     recovery: Manifest = {"bootstrap": {"recovery": {"source": "origin"}}, "externalClusters": [{"name": "origin"}]}
-    assert cluster(ORDERS, recovery)["spec"] == spec | recovery
+    assert cluster(ORDERS, Beginning(recovery))["spec"] == spec | recovery
+
+
+def test_only_as_long_as_a_database_is_new_it_says_so() -> None:
+    assert cluster(ORDERS, EMPTY)["metadata"]["annotations"] == {"dbaas.internal/new": "true"}
+    assert cluster(ORDERS, Beginning({}, is_new=False))["metadata"]["annotations"] == {}
+
+
+def test_what_a_database_has_begun_with_stays_as_it_is() -> None:
+    """The archive may be gone long before the database."""
+    recovery: Manifest = {"bootstrap": {"recovery": {"source": "origin"}}, "externalClusters": [{"name": "origin"}]}
+    for begun in (Beginning(recovery), Beginning(recovery, is_new=False), EMPTY):
+        assert beginning_of(cluster(ORDERS, begun)) == begun
+
+
+def test_a_database_from_before_there_were_backups_is_not_new() -> None:
+    old = {"metadata": {"name": "orders"}, "spec": {"instances": 3, **EMPTY.parts}}
+    assert beginning_of(old) == Beginning(EMPTY.parts, is_new=False)
 
 
 def test_a_move_waits_twenty_seconds_for_the_log_and_not_an_hour() -> None:

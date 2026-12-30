@@ -77,6 +77,9 @@ def test_postgresql_is_ready_when_all_its_servers_are(platform: Platform) -> Non
     assert platform.status("orders")["phase"] == "Creating"
     platform.start_postgres()
     platform.round()
+    assert platform.status("orders")["phase"] == "Creating"
+    assert platform.status("orders")["message"] == "3 of 3 servers ready; it is not known yet whether it has everything"
+    platform.round()
     assert platform.status("orders")["phase"] == "Ready"
     assert platform.status("orders")["primary"] == "orders-1"
 
@@ -87,6 +90,7 @@ def orders(platform: Platform) -> Platform:
     platform.kubernetes.order("orders", "postgresql", "18")
     platform.round()
     platform.start_postgres()
+    platform.round()
     platform.round()
     assert platform.status("orders")["phase"] == "Ready"
     return platform
