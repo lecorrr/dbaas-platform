@@ -154,6 +154,15 @@ def test_the_next_database_of_the_same_name_has_an_archive_of_its_own(site: Site
     assert (site.range(), site.status["message"]) == (old, "its database is deleted")
 
 
+def test_the_log_goes_on_while_nobody_takes_orders_for_base_backups(site: Site) -> None:
+    site.pass_time(5 * MINUTES)
+    site.kubernetes.broken = {"POST backups": 500}
+    site.pass_time(1 * HOURS, busy=True)
+    assert len(site.kubernetes.names("backups")) == 1
+    assert site.now - site.range()[1] <= 80 * SECONDS
+    assert "message" not in site.status
+
+
 def test_a_base_backup_that_fails_is_tried_again_after_five_minutes(site: Site) -> None:
     site.pass_time(50 * SECONDS)
     site.now += 10 * SECONDS

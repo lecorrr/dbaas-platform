@@ -102,7 +102,7 @@ class Archives:
         self, manifest: Manifest, backup_manifests: Sequence[Manifest], database: _Database | None
     ) -> None:
         """The database is None when it was deleted."""
-        archive = parse_archive(manifest)
+        archive, order = parse_archive(manifest), None
         if archive.engine is Engine.REDIS:
             reports = await self._reports(database) if database else []
             archive = redis_log.kept(redis_log.extended(archive, reports), self._now())
@@ -113,7 +113,7 @@ class Archives:
                 await self._api.delete(postgres.CLUSTER_API_VERSION, "Backup", archive.customer, each.name)
             archive = postgres_log.kept(archive, base_backups)
             if database:
-                archive = await self._follow(archive, base_backups, database)
+                archive, order = await self._follow(archive, base_backups, database)
             pair = postgres_log.comparable(archive, base_backups)
             archive = replace(archive, comparable=pair[1].id if pair else "")
             message = postgres_log.trouble(archive, base_backups, self._now())
@@ -125,16 +125,21 @@ class Archives:
         status = status_of(archive, "; ".join(filter(None, messages)))
         if status != manifest.get("status", {}):
             await self._api.replace_status(manifest | {"status": status})
+        if order:
+            await self._api.create(order)
+            log.info("%s/%s: a base backup is ordered", archive.customer, archive.name)
 
     async def _reports(self, database: _Database) -> list[Report]:
         reports = await asyncio.gather(*(self._ask(each) for each in archivers(parse_database(database.order))))
         return [each for each in reports if each]
 
-    async def _follow(self, archive: Archive, base_backups: Sequence[BaseBackup], database: _Database) -> Archive:
-        """A PostgreSQL. On the way this leaves a mark and orders a base backup, if they are due."""
+    async def _follow(
+        self, archive: Archive, base_backups: Sequence[BaseBackup], database: _Database
+    ) -> tuple[Archive, Manifest | None]:
+        """A PostgreSQL. This returns the order for a base backup, too, if one is due. On the way it leaves a mark."""
         if not database.cluster or postgres.is_new(database.cluster):
             # It may have to begin anew, and then it sends something else under the same names.
-            return archive
+            return archive, None
         parsed = parse_database(database.order)
         secret = await self._api.get("v1", "Secret", parsed.customer, parsed.platform_secret)
         access = Access(parsed.address, password_in(secret))
@@ -144,19 +149,20 @@ class Archives:
             archive = self._decide(archive, state, database.cluster)
             if archive.delivery in {Delivery.GIVEN_UP, Delivery.RESUMES}:
                 # What is written now gets nowhere.
-                return archive
+                return archive, None
             if postgres_log.is_mark_due(marks, base_backups, state):
                 marks.append(await self._log.leave(access))
+            order = self._next_base_backup(archive, base_backups, database.cluster, state)
             if postgres_log.is_file_overdue(marks, state):
                 await self._log.order_checkpoint(access)
         except NoAnswerError as error:
             # It is new, or a failover is going on. If that lasts, the archive says how far behind it is.
             log.info("%s/%s: %s", archive.customer, archive.name, error)
-            return archive
-        if archive.delivery is Delivery.WORKS:
-            await self._back_up(archive, base_backups, database.cluster, marks[-1].file)
+            return archive, None
         mark = postgres_log.last_archived(marks, state)
-        return postgres_log.extended(archive, base_backups, mark, state) if mark else archive
+        if mark:
+            archive = postgres_log.extended(archive, base_backups, mark, state)
+        return archive, order
 
     def _decide(self, before: Archive, state: LogState, cluster: Manifest) -> Archive:
         fails_since = postgres.log_fails_since(cluster)
@@ -165,14 +171,11 @@ class Archives:
             log.warning("%s/%s: the delivery of the log: %s", archive.customer, archive.name, archive.delivery)
         return archive
 
-    async def _back_up(
-        self, archive: Archive, base_backups: Sequence[BaseBackup], cluster: Manifest, file: str
-    ) -> None:
-        """Orders a base backup if it is time for one. The log has got to `file`."""
+    def _next_base_backup(
+        self, archive: Archive, base_backups: Sequence[BaseBackup], cluster: Manifest, state: LogState
+    ) -> Manifest | None:
         since = cluster.get("status", {}).get("currentPrimaryTimestamp")
-        if not since:
-            return
-        order = postgres_log.next_base_backup(archive, base_backups, file, datetime.fromisoformat(since), self._now())
-        if order:
-            await self._api.create(order)
-            log.info("%s/%s: a base backup is ordered", archive.customer, archive.name)
+        if archive.delivery is not Delivery.WORKS or not since:
+            return None
+        primary_since = datetime.fromisoformat(since)
+        return postgres_log.next_base_backup(archive, base_backups, state.present, primary_since, self._now())
