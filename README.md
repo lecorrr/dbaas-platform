@@ -83,7 +83,7 @@ What it must never do, what happens when each part fails, and what the decisions
 ## Run it
 
 You need Linux on x86-64, Docker Engine 28 or newer, its Compose plugin 2.24 or newer, make and
-[uv](https://docs.astral.sh/uv/). The three servers and the second site can take 9.5 GiB of memory and no more; with two
+[uv](https://docs.astral.sh/uv/). The three servers and the second site can take 11 GiB of memory and no more; with two
 databases they take about 3. On the disk the lab takes 11 GB at first, and it asks for 16, or for 7 when only a new
 version comes. Both are checked before anything starts.
 

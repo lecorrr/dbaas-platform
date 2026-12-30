@@ -43,10 +43,10 @@ dies, another one is at work half a minute later. A Sentinel runs beside each Re
 The second site is a container with SeaweedFS, a store that speaks S3. It has a bucket for each customer and one for the
 platform, each with a key of its own.
 
-A customer is a namespace with the label `dbaas.internal/customer`. Each server has a hard limit of 3 GiB of memory and
-the second site one of 512 MiB, nothing starts with the computer, and no port is published. The lab has room for four
-small databases with three servers each, two of them PostgreSQL. With four there is none left for the checks of their
-backups.
+A customer is a namespace with the label `dbaas.internal/customer`. Each server has a hard limit of 3.5 GiB of memory
+and the second site one of 512 MiB, nothing starts with the computer, and no port is published. The lab has room for
+four small databases with three servers each, two of them PostgreSQL, for the programs that write into them during a
+drill, and for the checks of their backups.
 
 ## How an order becomes a database
 

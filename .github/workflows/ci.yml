@@ -42,7 +42,7 @@ jobs:
 
   lab:
     needs: check
-    # The lab may take 9.5 GiB. A public repository gets runners with 16 GiB, and a private one only with 8.
+    # The lab may take 11 GiB. A public repository gets runners with 16 GiB, and a private one only with 8.
     if: ${{ !github.event.repository.private }}
     name: lab (${{ matrix.part }})
     runs-on: ubuntu-24.04

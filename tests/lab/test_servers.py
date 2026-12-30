@@ -3,8 +3,11 @@
 import json
 from typing import Any
 
-from dbaas_lab import roles, servers
-from dbaas_lab.customers import SHOP
+from dbaas.core.model import DATABASE_LABEL, PLANS
+from dbaas.core.postgres import object_stores
+from dbaas_lab import customers, roles, servers
+from dbaas_lab.customers import CLINIC, SHOP
+from dbaas_lab.databases import DATABASES
 from dbaas_lab.shell import run, wait_until
 
 
@@ -79,6 +82,33 @@ def test_every_volume_of_a_server_has_a_name() -> None:
     volumes = [mount["Name"] for mounts in of_each for mount in json.loads(mounts) if mount["Type"] == "volume"]
     assert len(volumes) >= len(servers.NAMES)
     assert [name for name in volumes if not name.startswith("dbaas-platform_")] == []
+
+
+def _memory_mib(pod: dict[str, Any]) -> int:
+    """What Kubernetes keeps free for it, and for whatever stands beside it."""
+    beside = [each for each in pod["spec"].get("initContainers", []) if each.get("restartPolicy") == "Always"]
+    all_of_it = [*pod["spec"]["containers"], *beside]
+    asked = [each["resources"].get("requests", {}).get("memory", "0Mi") for each in all_of_it]
+    return sum(int(each.removesuffix("Mi")) for each in asked)
+
+
+def test_four_databases_a_drill_and_a_check_fit_on_the_servers() -> None:
+    """The drill that restores both databases has four of them, and on every server a program that writes into each."""
+    writers = len(DATABASES) * _memory_mib(customers.program(SHOP, "writer", []))
+    left = {}
+    for node in servers.read("nodes")["items"]:
+        name = node["metadata"]["name"]
+        pods = servers.read("pods", "--all-namespaces", f"--field-selector=spec.nodeName={name}")["items"]
+        platform = [each for each in pods if each["metadata"]["namespace"] not in {SHOP, CLINIC}]
+        both = [each for each in pods if each["metadata"].get("labels", {}).get(DATABASE_LABEL) in DATABASES.values()]
+        assert len(both) == len(DATABASES)
+        room = int(node["status"]["allocatable"]["memory"].removesuffix("Ki")) // 1024
+        left[name] = room - writers - sum(map(_memory_mib, [*platform, *both, *both]))
+    assert min(left.values()) >= 0, left
+    # A check of a PostgreSQL needs the most while it restores.
+    _, for_restores = object_stores(SHOP)
+    beside = for_restores["spec"]["instanceSidecarConfiguration"]["resources"]["requests"]["memory"]
+    assert max(left.values()) >= PLANS["small"].memory_mib + int(beside.removesuffix("Mi")), left
 
 
 def test_a_plugin_that_hangs_is_restarted() -> None:
