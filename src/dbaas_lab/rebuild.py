@@ -100,6 +100,8 @@ def _start_with(snapshot: str) -> None:
         raise LabError(f"{error}\n{_advice(snapshot)}") from error
     run(["docker", "compose", "up", "--detach", _FIRST])
     wait_until(lambda: _FIRST in servers.ready(), f"{_FIRST} has read the copy", 120)
+    # Whoever held a lock when the copy was made is gone, and others would wait up to 45 seconds for a sign of life.
+    servers.kubectl("delete", "lease", "--all", "--all-namespaces")
     # They were members with other disks and other passwords. Without this they are turned away as strangers.
     servers.kubectl("delete", "node", "--ignore-not-found", *_OTHERS)
     passwords = [f"{name}.node-password.k3s" for name in _OTHERS]

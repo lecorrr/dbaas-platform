@@ -153,6 +153,15 @@ With a lease of 8 seconds it was 5.3 s. If the same process dies twice in ten mi
 waits before it starts it again, and then another server takes over. [Where these seconds
 go](failover.md#where-the-seconds-go).
 
+*`all-servers-lost`, both: three times the new servers worked after 45 seconds at most, and then twice only after 85.*
+
+The copy of what Kubernetes knows has its locks, too, and one of them says which server leads the others. It lasts for
+45 seconds after the last sign of life. If the first server had held it, the new one of the same name went on at once.
+If it was one of the other two, the new servers waited for one that was gone.
+
+By then everybody who held a lock is gone, so all locks are deleted first. *After that: 40 to 47 seconds, whoever held
+it.*
+
 ## A primary that nobody follows
 
 *`planned-move`, PostgreSQL: 11.2 s, of which the move itself took 1.5.*

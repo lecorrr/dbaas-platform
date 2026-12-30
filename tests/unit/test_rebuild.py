@@ -29,6 +29,9 @@ class Lab:
         self.nodes: set[str] = set()
         # Members of the cluster that the copy tells of. Their disks are gone, and with them their passwords.
         self.strangers: set[str] = set()
+        # The server that Kubernetes on all the others has to wait for, because it leads them.
+        self.leader: str | None = None
+        self.waited_s = 0
         self.databases: list[str] = []
         self.is_installed = False
         self.failures: list[Failure] = []
@@ -49,7 +52,7 @@ class Lab:
 
     def load(self, name: str) -> None:
         assert self.disks == set(), "K3s resets no cluster on a disk that has one"
-        self.disks, self.strangers = {"server1"}, {"server2", "server3"}
+        self.disks, self.strangers, self.leader = {"server1"}, {"server2", "server3"}, "server3"
         self.databases = self.copies[name]
         self._change()
 
@@ -71,7 +74,11 @@ class Lab:
             assert self.is_installed
             return "a-token\n"
         assert arguments[0] == "delete"
-        if arguments[1] == "node":
+        if arguments[1] == "lease":
+            self.leader = None
+        elif arguments[1] == "node":
+            if self.leader:
+                self.waited_s += 45
             self.nodes -= set(arguments)
         else:
             self.strangers -= {each.removesuffix(".node-password.k3s") for each in arguments}
@@ -148,6 +155,11 @@ def test_everything_comes_back_from_the_newest_copy(lab: Lab) -> None:
     assert lab.copies[lab.found()[0].name] == ["orders", "carts"]
 
 
+def test_nobody_waits_for_a_server_that_is_gone(lab: Lab) -> None:
+    rebuild.rebuild()
+    assert lab.waited_s == 0
+
+
 def test_whoever_kills_it_after_any_change_can_call_it_again(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     def run(kill_after: int | None) -> Lab:
         lab = new_lab(monkeypatch, tmp_path)
@@ -161,7 +173,7 @@ def test_whoever_kills_it_after_any_change_can_call_it_again(monkeypatch: pytest
         return lab
 
     unharmed = run(None)
-    assert unharmed.changes == 10
+    assert unharmed.changes == 11
     for change in range(1, unharmed.changes + 1):
         killed = run(change)
         assert sorted(set(killed.back)) == ["carts", "orders"], change
