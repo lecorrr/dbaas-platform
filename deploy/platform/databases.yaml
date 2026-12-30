@@ -195,17 +195,19 @@ spec:
       expression: >-
         oldObject.metadata.?ownerReferences.orValue([]).exists(owner,
         owner.apiVersion.startsWith('dbaas.internal/') || owner.apiVersion.startsWith('postgresql.cnpg.io/'))
-    # Those who clean up behind a database that is deleted as a whole, and those who look after PostgreSQL's parts and
-    # base backups.
-    - name: by-a-person
+    # Those may who clean up behind a database that is deleted as a whole, and who looks after PostgreSQL's parts.
+    - name: by-somebody-else
       expression: >-
         !(request.userInfo.username in [
         'system:serviceaccount:kube-system:generic-garbage-collector',
         'system:serviceaccount:kube-system:namespace-controller',
-        'system:serviceaccount:cnpg-system:cnpg-manager',
-        'system:serviceaccount:dbaas-system:backups'])
+        'system:serviceaccount:cnpg-system:cnpg-manager'])
   validations:
-    - expression: "false"
+    # The program that looks after the backups throws away base backups that are too old, and what it has restored for a
+    # check.
+    - expression: >-
+        request.userInfo.username == 'system:serviceaccount:dbaas-system:backups'
+        && oldObject.metadata.ownerReferences.exists(owner, owner.kind == 'Archive')
       message: "this is a part of a database, and goes only together with it: dbaas delete"
 ---
 apiVersion: admissionregistration.k8s.io/v1

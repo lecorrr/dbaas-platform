@@ -147,6 +147,12 @@ def test_not_even_an_administrator_does_this_by_mistake(command: tuple[str, ...]
         servers.kubectl(*command, f"--namespace={SHOP}", "--dry-run=server")
 
 
+def test_whoever_throws_away_what_was_restored_for_a_check_cannot_delete_a_database() -> None:
+    account = "--as=system:serviceaccount:dbaas-system:backups"
+    with pytest.raises(LabError, match="this is a part of a database"):
+        servers.kubectl("delete", "cluster", "orders", f"--namespace={SHOP}", "--dry-run=server", account)
+
+
 def test_an_administrator_can_replace_a_broken_server() -> None:
     for part in ("pod/carts-0", "pvc/data-carts-0"):
         assert "deleted" in servers.kubectl("delete", part, f"--namespace={SHOP}", "--dry-run=server")
