@@ -90,9 +90,9 @@ class Orders:
         if moment and moment > datetime.now(UTC):
             raise NotRestorableError(f"{moment:%Y-%m-%dT%H:%M:%SZ} is in the future")
         archives, databases = await asyncio.gather(self.archives(), self.all())
-        called = [archive.parse_archive(each) for each in archives]
+        called = [each for each in archives if name in (each["metadata"]["name"], each["spec"]["database"])]
         growing = {archive_name(each["metadata"]["name"], each["metadata"]["uid"]) for each in databases}
-        chosen = archive.choose([each for each in called if name in (each.name, each.database)], moment, growing)
+        chosen = archive.choose([archive.parse_archive(each) for each in called], moment, growing)
         origin = {"archive": chosen.name} | ({"time": f"{moment:%Y-%m-%dT%H:%M:%SZ}"} if moment else {})
         await self._order(
             new_name,

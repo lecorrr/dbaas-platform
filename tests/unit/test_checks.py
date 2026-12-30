@@ -181,6 +181,13 @@ def test_whoever_takes_the_result_away_gets_the_next_one_at_once(orders: Site) -
     assert orders.check_of(ORDERS)["at"] == "2026-12-01T12:02:40Z"
 
 
+def test_an_archive_that_nobody_can_read_does_not_hold_the_others_up(orders: Site) -> None:
+    """A later version of the platform may know plans that this one has never heard of."""
+    orders.kubernetes.get("archives", CARTS)["spec"]["plan"] = "huge"
+    orders.round()
+    assert orders.check_of(ORDERS)["result"] == "equal"
+
+
 def test_the_next_backup_is_checked_too(orders: Site) -> None:
     orders.round()
     orders.add_base_backup("third", 11)

@@ -6,7 +6,7 @@ It does one after the other, for the whole platform. They are in nobody's way th
 import asyncio
 import logging
 import secrets
-from collections.abc import AsyncIterator, Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable, Iterable
 from contextlib import asynccontextmanager, suppress
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
@@ -72,7 +72,7 @@ class Checks:
         if not self._is_reachable():
             return
         manifests = {each["metadata"]["uid"]: each for each in await self._api.list(API_VERSION, KIND)}
-        archives = [parse_archive(each) for each in manifests.values()]
+        archives = _readable(manifests.values())
         if not self._is_clean:
             for each in archives:
                 await self._remove(each)
@@ -207,3 +207,12 @@ class Checks:
                 await self._clock.sleep(_LOOK_AGAIN_SECONDS)
             # Its server is away. The archives of others do not wait for that one.
             log.warning("%s/%s is still there", metadata["namespace"], metadata["name"])
+
+
+def _readable(manifests: Iterable[Manifest]) -> list[Archive]:
+    """Leaves out those that this version does not understand. What looks after the archives says which ones."""
+    archives = []
+    for each in manifests:
+        with suppress(KeyError, ValueError):
+            archives.append(parse_archive(each))
+    return archives

@@ -146,7 +146,8 @@ def test_restore_orders_a_database_like_the_old_one(
 ) -> None:
     monkeypatch.setattr(orders.Orders, "wait_until_ready", _no_wait)
     kubernetes.add_archive("orders-0a1b2c3d", ORDERS, [span("12:00:00", "13:00:00")])
-    kubernetes.add_archive("carts-0a1b2c3d", CARTS, [span("12:00:00", "13:00:00")])
+    # Of another database, and with a plan that only a later version of this program knows.
+    kubernetes.add_archive("carts-0a1b2c3d", CARTS | {"plan": "huge"}, [span("12:00:00", "13:00:00")])
     # The same second in Kyiv.
     dbaas(monkeypatch, "restore", name, "--as", "found", "--to", "2026-12-01T14:03:00.7+02:00")
     assert kubernetes.get("databases", "found")["spec"] == {
