@@ -130,7 +130,9 @@ class Site:
         self.kubernetes.order("orders", "postgresql", "18")
         self.kubernetes.get("databases", "orders")["metadata"]["uid"] = "0a1b2c3d-4e5f"
         self._add("secrets", "orders-platform", {"stringData": {"password": "ours"}})
-        self._add("clusters", "orders", {"status": {"currentPrimaryTimestamp": f"{NOON.isoformat()}"}})
+        self._add("clusters", "orders", {"status": self._led_by("orders-1", since=NOON)})
+        for number in (1, 2, 3):
+            self._add("pods", f"orders-{number}", {"spec": {"initContainers": [{"name": "plugin-barman-cloud"}]}})
         # The second site: whether it answers, whether it takes anything, and since when it has which file of the log.
         self.is_reachable = True
         self.is_full = False
@@ -196,7 +198,11 @@ class Site:
 
     def move_primary(self) -> None:
         self.primary.move()
-        self.kubernetes.get("clusters", "orders")["status"] = {"currentPrimaryTimestamp": self.now.isoformat()}
+        self.kubernetes.get("clusters", "orders")["status"] = self._led_by("orders-2", since=self.now)
+
+    @staticmethod
+    def _led_by(server: str, since: datetime) -> Manifest:
+        return {"currentPrimary": server, "currentPrimaryTimestamp": since.isoformat()}
 
     def judge_delivery(self) -> None:
         """What CloudNativePG says about it."""

@@ -153,6 +153,14 @@ def is_new(cluster: Mapping[str, Any]) -> bool:
     return _NEW in cluster["metadata"].get("annotations", {})
 
 
+def has_sender(server: Mapping[str, Any]) -> bool:
+    """Whether something stands beside this server that sends its backups.
+
+    A server from before 0.2.0 has nothing there, and an update replaces the primary last.
+    """
+    return any(each["name"] == "plugin-barman-cloud" for each in server["spec"].get("initContainers", []))
+
+
 def first_server(database: Database) -> str:
     """The one that CloudNativePG makes from nothing or from a backup. The others are copies of it."""
     return f"{database.name}-1"

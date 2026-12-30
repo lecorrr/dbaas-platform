@@ -114,11 +114,9 @@ def test_as_long_as_a_base_backup_is_offered_the_second_site_has_its_log(site: S
 
 def test_a_failover_begins_a_new_range_with_a_base_backup_of_the_new_primary(site: Site) -> None:
     site.pass_time(10 * MINUTES, busy=True)
-    old = site.range()
-    site.primary.timeline = 2
-    since = site.now + 10 * SECONDS
-    site.kubernetes.get("clusters", "orders")["status"] = {"currentPrimaryTimestamp": since.isoformat()}
-    site.pass_time(1 * MINUTES, busy=True)
+    old, since = site.range(), site.now
+    site.move_primary()
+    site.pass_time(50 * SECONDS, busy=True)
     assert len(site.kubernetes.names("backups")) == 1
     site.pass_time(4 * MINUTES, busy=True)
     assert len(site.kubernetes.names("backups")) == 2
@@ -199,6 +197,18 @@ def test_a_base_backup_that_fails_is_tried_again_after_five_minutes(site: Site) 
     assert len(site.kubernetes.names("backups")) == 1
     assert site.kubernetes.names("backups") != {name}
     assert site.range()[0] > NOON + 6 * MINUTES
+
+
+def test_a_primary_from_before_the_backups_is_not_asked_for_one(site: Site) -> None:
+    """It has nobody beside it who sends anything. An update replaces it last, after both replicas."""
+    site.kubernetes.get("pods", "orders-1")["spec"] = {}
+    site.pass_time(5 * MINUTES)
+    assert not site.kubernetes.names("backups")
+    assert site.status["message"] == "nothing can be restored yet"
+    site.move_primary()
+    site.pass_time(4 * MINUTES)
+    assert len(site.kubernetes.names("backups")) == 1
+    assert site.range()[0] <= NOON + 6 * MINUTES + 10 * SECONDS
 
 
 def test_whoever_is_killed_after_any_change_is_followed_by_one_that_ends_the_same() -> None:

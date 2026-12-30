@@ -126,9 +126,15 @@ class Archives:
         status = status_of(archive, "; ".join(filter(None, messages)))
         if status != manifest.get("status", {}):
             await self._api.replace_status(manifest | {"status": status})
-        if order:
+        if database and order:
+            await self._order_base_backup(order, database.cluster)
+
+    async def _order_base_backup(self, order: Manifest, cluster: Manifest) -> None:
+        metadata = order["metadata"]
+        primary = await self._api.get("v1", "Pod", metadata["namespace"], cluster["status"]["currentPrimary"])
+        if postgres.has_sender(primary):
             await self._api.create(order)
-            log.info("%s/%s: a base backup is ordered", archive.customer, archive.name)
+            log.info("%s/%s: the base backup is ordered", metadata["namespace"], metadata["name"])
 
     async def _reports(self, database: _Database) -> list[Report]:
         reports = await asyncio.gather(*(self._ask(each) for each in archivers(parse_database(database.order))))

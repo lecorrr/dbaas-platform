@@ -9,6 +9,7 @@ from dbaas.core.postgres import (
     beginning_of,
     cluster,
     has_failed,
+    has_sender,
     log_fails_since,
     mark_lost,
     object_stores,
@@ -218,6 +219,14 @@ def test_a_restore_reads_the_same_place_in_more_of_a_hurry() -> None:
     resources = at_a_restore["spec"]["instanceSidecarConfiguration"]["resources"]
     assert resources["limits"] == {"cpu": "2", "memory": "320Mi"}
     assert resources["requests"] == {"cpu": "200m", "memory": "320Mi", "ephemeral-storage": "100"}
+
+
+def test_a_server_from_before_the_backups_has_nobody_who_sends_them() -> None:
+    before = {"spec": {"initContainers": [{"name": "bootstrap-controller"}], "containers": [{"name": "postgres"}]}}
+    assert not has_sender(before)
+    assert not has_sender({"spec": {"containers": [{"name": "postgres"}]}})
+    before["spec"]["initContainers"].append({"name": "plugin-barman-cloud"})
+    assert has_sender(before)
 
 
 def test_a_database_begins_empty_unless_the_order_says_otherwise() -> None:
