@@ -147,6 +147,21 @@ def test_not_even_an_administrator_does_this_by_mistake(command: tuple[str, ...]
         servers.kubectl(*command, f"--namespace={SHOP}", "--dry-run=server")
 
 
+@pytest.mark.parametrize(
+    ("everything", "message"),
+    [
+        ("/apis/apiextensions.k8s.io/v1/customresourcedefinitions", "all databases of all customers would go with it"),
+        (f"/apis/dbaas.internal/v1alpha1/namespaces/{SHOP}/archives", "an archive goes by itself"),
+        (f"/apis/postgresql.cnpg.io/v1/namespaces/{SHOP}/clusters", "this is a part of a database"),
+    ],
+    ids=lambda each: each.rpartition("/")[-1] if each.startswith("/") else "",
+)
+def test_nobody_deletes_everything_of_a_kind_at_once(everything: str, message: str) -> None:
+    """Such a request has no name in it. "kubectl delete --all" is another one: it deletes one after the other."""
+    with pytest.raises(LabError, match=message):
+        servers.kubectl("delete", f"--raw={everything}?dryRun=All")
+
+
 @pytest.mark.parametrize("program", ["operator", "backups"])
 def test_whoever_throws_away_what_nobody_uses_cannot_delete_a_database(program: str) -> None:
     """One of them deletes what has begun wrongly, and the other one what was restored for a check."""

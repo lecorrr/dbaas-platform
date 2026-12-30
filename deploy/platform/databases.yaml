@@ -135,16 +135,14 @@ spec:
       - {apiGroups: [dbaas.internal], apiVersions: ["*"], operations: [DELETE], resources: [databases, archives]}
       - {apiGroups: [""], apiVersions: [v1], operations: [DELETE], resources: [namespaces]}
       # Whoever deletes what a database is deletes all databases, and "kubectl delete -f" on this folder would do it.
-      - apiGroups: [apiextensions.k8s.io]
-        apiVersions: ["*"]
-        operations: [DELETE]
-        resources: [customresourcedefinitions]
-        resourceNames:
-          - archives.dbaas.internal
-          - backups.postgresql.cnpg.io
-          - clusters.postgresql.cnpg.io
-          - databases.dbaas.internal
+      - {apiGroups: [apiextensions.k8s.io], apiVersions: ["*"], operations: [DELETE], resources: [customresourcedefinitions]}
   matchConditions:
+    # "resourceNames" would not do here. Whoever deletes everything of a kind at once names nothing, and gets past it.
+    - name: no-kinds-but-those-of-databases
+      expression: >-
+        request.resource.resource != 'customresourcedefinitions' || oldObject.metadata.name in [
+        'archives.dbaas.internal', 'backups.postgresql.cnpg.io',
+        'clusters.postgresql.cnpg.io', 'databases.dbaas.internal']
     - name: no-namespaces-but-those-of-customers
       expression: >-
         request.resource.resource != 'namespaces'
