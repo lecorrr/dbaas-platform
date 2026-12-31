@@ -90,7 +90,7 @@ drill, and for the checks of their backups.
 | An operator gets no answer from Kubernetes | Nothing | It gives up after 3 seconds and tries again a second later | Nothing |
 | A sentinel does not answer | Nothing | That is a vote less. Two of three are enough | Nothing |
 | A customer fills the memory of a Redis | It refuses writes, and throws nothing away | Nothing | Delete something. A larger plan comes with 0.5 |
-| The internet | Nothing | All images are on the servers | Nothing |
+| The internet | Nothing | All images are on the servers | Nothing. `make up` brings the servers back without it, too. Docker 28 waits two minutes for an answer first |
 
 How long each pause takes was [measured](README.md#what-happens-when-it-breaks).
 
