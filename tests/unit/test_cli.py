@@ -234,6 +234,19 @@ def test_what_goes_wrong_is_one_sentence(
     assert stopped.value.code == message
 
 
+def test_whoever_stops_waiting_is_told_that_it_goes_on(
+    kubernetes: FakeKubernetes, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def interrupted(*_: object) -> float:
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(orders.Orders, "wait_until_ready", interrupted)
+    with pytest.raises(SystemExit) as stopped:
+        dbaas(monkeypatch, "create", "carts", "--engine", "redis")
+    assert stopped.value.code == "dbaas: interrupted. What you ordered goes on without you: dbaas list"
+    assert kubernetes.names("databases") == {"carts"}
+
+
 def test_without_a_kubeconfig_nobody_is_assumed(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:

@@ -138,3 +138,5 @@ def main() -> None:
         asyncio.run(_carry_out(arguments))
     except (ConfigError, KubernetesError, NotReadyError, NotRestorableError) as error:
         sys.exit(f"dbaas: {error}")
+    except KeyboardInterrupt:
+        sys.exit("dbaas: interrupted. What you ordered goes on without you: dbaas list")

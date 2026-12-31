@@ -38,6 +38,8 @@ def main() -> None:
         _run(arguments)
     except LabError as error:
         sys.exit(f"dbaas-lab: {error}")
+    except KeyboardInterrupt:
+        sys.exit("dbaas-lab: interrupted")
 
 
 def _run(arguments: argparse.Namespace) -> None:

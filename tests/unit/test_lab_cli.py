@@ -53,6 +53,17 @@ def test_one_can_always_look_and_always_stop(lab: Callable[..., list[str]], comm
         assert len(lab(command)) == 1
 
 
+def test_whoever_stops_it_with_the_keyboard_sees_no_traceback(
+    lab: Callable[..., list[str]], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def interrupted(_: int) -> None:
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(cli, "measure", interrupted)
+    with pytest.raises(SystemExit, match="interrupted"):
+        lab("measure")
+
+
 @pytest.mark.parametrize(
     ("result", "is_as_promised"),
     [
