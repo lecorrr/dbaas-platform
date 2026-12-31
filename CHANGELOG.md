@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.2.1 (2026-12-31)
+
+A failover does not wait for names any more.
+
+Fixed:
+
+- After a server had died, more than half of the programs that looked up a database did not find it until Kubernetes had
+  noticed, for 24 seconds. A question went to any of the three DNS servers, also to the dead one, and whoever asked
+  again was sent to the same one again. This was in 0.1.0, too.
+- For the same reason a failover of PostgreSQL took up to seven seconds longer with 0.2.0. CloudNativePG looks up its
+  plugin for backups before it does anything else.
+- Ctrl+C ended every command with a traceback. Now it is one sentence, and an order goes on.
+
+`make measure` goes on after a power cut, and does not begin anew.
+
 ## 0.2.0 (2026-12-30)
 
 Backups at a second site, and everything that comes back from there.

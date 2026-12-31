@@ -62,13 +62,13 @@ spec:
       securityContext: {runAsNonRoot: true, seccompProfile: {type: RuntimeDefault}}
       containers:
         - name: operator
-          image: dbaas-platform/operator:0.2.0
+          image: dbaas-platform/operator:0.2.1
           env:
             # It asks the Kubernetes on its own server. That of another one may be dead, and just then it is needed.
             - {name: KUBERNETES_SERVICE_HOST, valueFrom: {fieldRef: {fieldPath: status.hostIP}}}
             - {name: KUBERNETES_SERVICE_PORT, value: "6443"}
             # What it puts beside every Redis.
-            - {name: ARCHIVER_IMAGE, value: "dbaas-platform/archiver:0.2.0"}
+            - {name: ARCHIVER_IMAGE, value: "dbaas-platform/archiver:0.2.1"}
           resources:
             requests: {cpu: 100m, memory: 96Mi}
             limits: {memory: 96Mi}
