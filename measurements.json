@@ -1,53 +1,53 @@
 {
-  "date": "2026-12-30",
+  "date": "2026-12-31",
   "computer": "4 threads and 16 GiB of memory",
   "runs": {
     "planned-move": [
       {
         "postgresql": {
-          "nobody_could_write_s": 6.695843696594238,
-          "confirmed": 1070,
+          "nobody_could_write_s": 10.53652286529541,
+          "confirmed": 1835,
           "confirmed_lost": 0,
-          "ok": 1070,
+          "ok": 1835,
           "ok_lost": 0
         },
         "redis": {
-          "nobody_could_write_s": 4.158752202987671,
-          "confirmed": 1224,
+          "nobody_could_write_s": 4.120625972747803,
+          "confirmed": 2242,
           "confirmed_lost": 0,
-          "ok": 1224,
+          "ok": 2242,
           "ok_lost": 0
         }
       },
       {
         "postgresql": {
-          "nobody_could_write_s": 8.598023891448975,
+          "nobody_could_write_s": 9.670888423919678,
+          "confirmed": 1969,
+          "confirmed_lost": 0,
+          "ok": 1969,
+          "ok_lost": 0
+        },
+        "redis": {
+          "nobody_could_write_s": 4.269861936569214,
+          "confirmed": 2304,
+          "confirmed_lost": 0,
+          "ok": 2304,
+          "ok_lost": 0
+        }
+      },
+      {
+        "postgresql": {
+          "nobody_could_write_s": 9.564810991287231,
           "confirmed": 1690,
           "confirmed_lost": 0,
           "ok": 1690,
           "ok_lost": 0
         },
         "redis": {
-          "nobody_could_write_s": 4.153598785400391,
-          "confirmed": 1978,
+          "nobody_could_write_s": 4.1304404735565186,
+          "confirmed": 2030,
           "confirmed_lost": 0,
-          "ok": 1978,
-          "ok_lost": 0
-        }
-      },
-      {
-        "postgresql": {
-          "nobody_could_write_s": 8.243995428085327,
-          "confirmed": 1979,
-          "confirmed_lost": 0,
-          "ok": 1979,
-          "ok_lost": 0
-        },
-        "redis": {
-          "nobody_could_write_s": 4.123087167739868,
-          "confirmed": 2243,
-          "confirmed_lost": 0,
-          "ok": 2243,
+          "ok": 2030,
           "ok_lost": 0
         }
       }
@@ -55,49 +55,49 @@
     "primary-dies": [
       {
         "postgresql": {
-          "nobody_could_write_s": 18.199020624160767,
-          "confirmed": 1352,
+          "nobody_could_write_s": 20.101122856140137,
+          "confirmed": 959,
           "confirmed_lost": 0,
-          "ok": 1352,
+          "ok": 959,
           "ok_lost": 0
         },
         "redis": {
-          "nobody_could_write_s": 6.867985963821411,
-          "confirmed": 2035,
+          "nobody_could_write_s": 7.633493423461914,
+          "confirmed": 1685,
           "confirmed_lost": 0,
-          "ok": 2035,
+          "ok": 1686,
           "ok_lost": 0
         }
       },
       {
         "postgresql": {
-          "nobody_could_write_s": 17.71935272216797,
-          "confirmed": 1314,
+          "nobody_could_write_s": 18.539006233215332,
+          "confirmed": 1082,
           "confirmed_lost": 0,
-          "ok": 1314,
+          "ok": 1082,
           "ok_lost": 0
         },
         "redis": {
-          "nobody_could_write_s": 7.7064244747161865,
-          "confirmed": 1922,
+          "nobody_could_write_s": 7.294402599334717,
+          "confirmed": 1759,
           "confirmed_lost": 0,
-          "ok": 1922,
+          "ok": 1759,
           "ok_lost": 0
         }
       },
       {
         "postgresql": {
-          "nobody_could_write_s": 17.527872800827026,
-          "confirmed": 1348,
+          "nobody_could_write_s": 18.65021562576294,
+          "confirmed": 1183,
           "confirmed_lost": 0,
-          "ok": 1348,
+          "ok": 1183,
           "ok_lost": 0
         },
         "redis": {
-          "nobody_could_write_s": 7.300373315811157,
-          "confirmed": 1971,
+          "nobody_could_write_s": 7.776788711547852,
+          "confirmed": 1838,
           "confirmed_lost": 0,
-          "ok": 1971,
+          "ok": 1838,
           "ok_lost": 0
         }
       }
@@ -105,49 +105,49 @@
     "much-at-once": [
       {
         "postgresql": {
-          "nobody_could_write_s": 19.376423597335815,
-          "confirmed": 2636,
+          "nobody_could_write_s": 19.910571098327637,
+          "confirmed": 2641,
           "confirmed_lost": 0,
-          "ok": 2636,
+          "ok": 2641,
           "ok_lost": 0
         },
         "redis": {
-          "nobody_could_write_s": 7.607619524002075,
-          "confirmed": 3557,
+          "nobody_could_write_s": 8.227972507476807,
+          "confirmed": 3578,
           "confirmed_lost": 0,
-          "ok": 3557,
+          "ok": 3578,
           "ok_lost": 0
         }
       },
       {
         "postgresql": {
-          "nobody_could_write_s": 18.160542726516724,
-          "confirmed": 2270,
+          "nobody_could_write_s": 18.983474016189575,
+          "confirmed": 2543,
           "confirmed_lost": 0,
-          "ok": 2270,
+          "ok": 2543,
           "ok_lost": 0
         },
         "redis": {
-          "nobody_could_write_s": 7.445817947387695,
-          "confirmed": 3163,
+          "nobody_could_write_s": 7.662045478820801,
+          "confirmed": 3469,
           "confirmed_lost": 0,
-          "ok": 3163,
+          "ok": 3469,
           "ok_lost": 0
         }
       },
       {
         "postgresql": {
-          "nobody_could_write_s": 19.775081157684326,
-          "confirmed": 2580,
+          "nobody_could_write_s": 18.952576637268066,
+          "confirmed": 2428,
           "confirmed_lost": 0,
-          "ok": 2580,
+          "ok": 2428,
           "ok_lost": 0
         },
         "redis": {
-          "nobody_could_write_s": 6.670578718185425,
-          "confirmed": 3612,
+          "nobody_could_write_s": 8.19121527671814,
+          "confirmed": 3307,
           "confirmed_lost": 0,
-          "ok": 3612,
+          "ok": 3307,
           "ok_lost": 0
         }
       }
@@ -155,49 +155,49 @@
     "primary-hangs": [
       {
         "postgresql": {
-          "nobody_could_write_s": 29.209837436676025,
-          "confirmed": 962,
+          "nobody_could_write_s": 24.790743589401245,
+          "confirmed": 936,
           "confirmed_lost": 0,
-          "ok": 962,
+          "ok": 936,
           "ok_lost": 0
         },
         "redis": {
-          "nobody_could_write_s": 8.533814430236816,
-          "confirmed": 2176,
+          "nobody_could_write_s": 8.354031801223755,
+          "confirmed": 1904,
           "confirmed_lost": 0,
-          "ok": 2176,
+          "ok": 1904,
           "ok_lost": 0
         }
       },
       {
         "postgresql": {
-          "nobody_could_write_s": 27.86152482032776,
-          "confirmed": 1700,
+          "nobody_could_write_s": 30.01065230369568,
+          "confirmed": 940,
           "confirmed_lost": 0,
-          "ok": 1700,
+          "ok": 940,
           "ok_lost": 0
         },
         "redis": {
-          "nobody_could_write_s": 8.23273777961731,
-          "confirmed": 2861,
+          "nobody_could_write_s": 8.279764890670776,
+          "confirmed": 2172,
           "confirmed_lost": 0,
-          "ok": 2861,
+          "ok": 2172,
           "ok_lost": 0
         }
       },
       {
         "postgresql": {
-          "nobody_could_write_s": 35.727418422698975,
-          "confirmed": 1706,
+          "nobody_could_write_s": 24.838583946228027,
+          "confirmed": 1662,
           "confirmed_lost": 0,
-          "ok": 1706,
+          "ok": 1662,
           "ok_lost": 0
         },
         "redis": {
-          "nobody_could_write_s": 8.250587224960327,
-          "confirmed": 3331,
+          "nobody_could_write_s": 8.23703145980835,
+          "confirmed": 2691,
           "confirmed_lost": 0,
-          "ok": 3331,
+          "ok": 2691,
           "ok_lost": 0
         }
       }
@@ -205,49 +205,49 @@
     "disk-lost": [
       {
         "postgresql": {
-          "nobody_could_write_s": 19.39745259284973,
-          "confirmed": 2392,
+          "nobody_could_write_s": 19.82926034927368,
+          "confirmed": 2487,
           "confirmed_lost": 0,
-          "ok": 2392,
+          "ok": 2487,
           "ok_lost": 0
         },
         "redis": {
-          "nobody_could_write_s": 7.962281703948975,
-          "confirmed": 3117,
+          "nobody_could_write_s": 7.838003873825073,
+          "confirmed": 3233,
           "confirmed_lost": 0,
-          "ok": 3117,
+          "ok": 3233,
           "ok_lost": 0
         }
       },
       {
         "postgresql": {
-          "nobody_could_write_s": 10.079190254211426,
-          "confirmed": 2283,
+          "nobody_could_write_s": 11.904045104980469,
+          "confirmed": 2461,
           "confirmed_lost": 0,
-          "ok": 2283,
+          "ok": 2461,
           "ok_lost": 0
         },
         "redis": {
-          "nobody_could_write_s": 7.726269960403442,
-          "confirmed": 2475,
+          "nobody_could_write_s": 6.944448709487915,
+          "confirmed": 2811,
           "confirmed_lost": 0,
-          "ok": 2475,
+          "ok": 2811,
           "ok_lost": 0
         }
       },
       {
         "postgresql": {
-          "nobody_could_write_s": 10.173335313796997,
-          "confirmed": 2258,
+          "nobody_could_write_s": 10.649354219436646,
+          "confirmed": 2361,
           "confirmed_lost": 0,
-          "ok": 2258,
+          "ok": 2361,
           "ok_lost": 0
         },
         "redis": {
-          "nobody_could_write_s": 7.683697938919067,
-          "confirmed": 2444,
+          "nobody_could_write_s": 7.7704246044158936,
+          "confirmed": 2588,
           "confirmed_lost": 0,
-          "ok": 2444,
+          "ok": 2588,
           "ok_lost": 0
         }
       }
@@ -255,49 +255,49 @@
     "second-site-hangs": [
       {
         "postgresql": {
-          "nobody_could_write_s": 15.16977834701538,
-          "confirmed": 3556,
+          "nobody_could_write_s": 16.387208223342896,
+          "confirmed": 2943,
           "confirmed_lost": 0,
-          "ok": 3556,
+          "ok": 2943,
           "ok_lost": 0
         },
         "redis": {
-          "nobody_could_write_s": 3.9152324199676514,
-          "confirmed": 4270,
+          "nobody_could_write_s": 4.133684873580933,
+          "confirmed": 3702,
           "confirmed_lost": 0,
-          "ok": 4270,
+          "ok": 3702,
           "ok_lost": 0
         }
       },
       {
         "postgresql": {
-          "nobody_could_write_s": 7.1061296463012695,
-          "confirmed": 2698,
+          "nobody_could_write_s": 7.215492010116577,
+          "confirmed": 2422,
           "confirmed_lost": 0,
-          "ok": 2698,
+          "ok": 2422,
           "ok_lost": 0
         },
         "redis": {
-          "nobody_could_write_s": 3.2948315143585205,
-          "confirmed": 2990,
+          "nobody_could_write_s": 4.1626951694488525,
+          "confirmed": 2641,
           "confirmed_lost": 0,
-          "ok": 2990,
+          "ok": 2641,
           "ok_lost": 0
         }
       },
       {
         "postgresql": {
-          "nobody_could_write_s": 19.215847492218018,
-          "confirmed": 3236,
+          "nobody_could_write_s": 20.059906482696533,
+          "confirmed": 2663,
           "confirmed_lost": 0,
-          "ok": 3236,
+          "ok": 2663,
           "ok_lost": 0
         },
         "redis": {
-          "nobody_could_write_s": 3.60469913482666,
-          "confirmed": 4215,
+          "nobody_could_write_s": 3.9049291610717773,
+          "confirmed": 3658,
           "confirmed_lost": 0,
-          "ok": 4215,
+          "ok": 3658,
           "ok_lost": 0
         }
       }
@@ -305,49 +305,49 @@
     "server-dies": [
       {
         "postgresql": {
-          "nobody_could_write_s": 40.432334423065186,
-          "confirmed": 1237,
+          "nobody_could_write_s": 38.515233516693115,
+          "confirmed": 1236,
           "confirmed_lost": 0,
-          "ok": 1237,
+          "ok": 1236,
           "ok_lost": 0
         },
         "redis": {
-          "nobody_could_write_s": 16.377092838287354,
-          "confirmed": 2210,
+          "nobody_could_write_s": 10.373151063919067,
+          "confirmed": 2387,
           "confirmed_lost": 0,
-          "ok": 2210,
+          "ok": 2387,
           "ok_lost": 0
         }
       },
       {
         "postgresql": {
-          "nobody_could_write_s": 44.312840938568115,
-          "confirmed": 1398,
+          "nobody_could_write_s": 43.161978244781494,
+          "confirmed": 1310,
           "confirmed_lost": 0,
-          "ok": 1398,
+          "ok": 1310,
           "ok_lost": 0
         },
         "redis": {
-          "nobody_could_write_s": 18.445767164230347,
-          "confirmed": 2320,
+          "nobody_could_write_s": 12.446313619613647,
+          "confirmed": 2539,
           "confirmed_lost": 0,
-          "ok": 2320,
+          "ok": 2539,
           "ok_lost": 0
         }
       },
       {
         "postgresql": {
-          "nobody_could_write_s": 44.10970091819763,
-          "confirmed": 1235,
+          "nobody_could_write_s": 42.53381323814392,
+          "confirmed": 1409,
           "confirmed_lost": 0,
-          "ok": 1235,
+          "ok": 1409,
           "ok_lost": 0
         },
         "redis": {
-          "nobody_could_write_s": 12.272136449813843,
-          "confirmed": 2307,
+          "nobody_could_write_s": 12.484286308288574,
+          "confirmed": 2604,
           "confirmed_lost": 0,
-          "ok": 2307,
+          "ok": 2604,
           "ok_lost": 0
         }
       }
@@ -355,49 +355,49 @@
     "server-hangs": [
       {
         "postgresql": {
-          "nobody_could_write_s": 58.414989948272705,
-          "confirmed": 2193,
+          "nobody_could_write_s": 59.86249375343323,
+          "confirmed": 2305,
           "confirmed_lost": 0,
-          "ok": 2193,
+          "ok": 2305,
           "ok_lost": 0
         },
         "redis": {
-          "nobody_could_write_s": 11.267254114151001,
-          "confirmed": 4070,
+          "nobody_could_write_s": 10.308463335037231,
+          "confirmed": 4312,
           "confirmed_lost": 0,
-          "ok": 4071,
+          "ok": 4312,
           "ok_lost": 0
         }
       },
       {
         "postgresql": {
-          "nobody_could_write_s": 57.93557929992676,
-          "confirmed": 2298,
+          "nobody_could_write_s": 58.04398512840271,
+          "confirmed": 2355,
           "confirmed_lost": 0,
-          "ok": 2298,
+          "ok": 2355,
           "ok_lost": 0
         },
         "redis": {
-          "nobody_could_write_s": 20.433955669403076,
-          "confirmed": 3783,
+          "nobody_could_write_s": 12.347352743148804,
+          "confirmed": 4252,
           "confirmed_lost": 0,
-          "ok": 3783,
+          "ok": 4252,
           "ok_lost": 0
         }
       },
       {
         "postgresql": {
-          "nobody_could_write_s": 60.96132683753967,
-          "confirmed": 1915,
+          "nobody_could_write_s": 57.04547476768494,
+          "confirmed": 1986,
           "confirmed_lost": 0,
-          "ok": 1915,
+          "ok": 1986,
           "ok_lost": 0
         },
         "redis": {
-          "nobody_could_write_s": 16.353485822677612,
-          "confirmed": 3825,
+          "nobody_could_write_s": 14.417742013931274,
+          "confirmed": 3740,
           "confirmed_lost": 0,
-          "ok": 3825,
+          "ok": 3740,
           "ok_lost": 0
         }
       }
@@ -405,99 +405,99 @@
     "server-cut-off": [
       {
         "postgresql": {
-          "nobody_could_write_s": 44.3550021648407,
-          "confirmed": 3216,
+          "nobody_could_write_s": 43.817490100860596,
+          "confirmed": 1852,
           "confirmed_lost": 0,
-          "ok": 3216,
+          "ok": 1852,
           "ok_lost": 0
         },
         "redis": {
-          "nobody_could_write_s": 13.269468784332275,
-          "confirmed": 4444,
+          "nobody_could_write_s": 12.357582330703735,
+          "confirmed": 3115,
           "confirmed_lost": 0,
-          "ok": 4447,
+          "ok": 3119,
+          "ok_lost": 3
+        }
+      },
+      {
+        "postgresql": {
+          "nobody_could_write_s": 40.67251133918762,
+          "confirmed": 1709,
+          "confirmed_lost": 0,
+          "ok": 1709,
+          "ok_lost": 0
+        },
+        "redis": {
+          "nobody_could_write_s": 12.341442584991455,
+          "confirmed": 2892,
+          "confirmed_lost": 0,
+          "ok": 2895,
           "ok_lost": 2
         }
       },
       {
         "postgresql": {
-          "nobody_could_write_s": 43.78487181663513,
-          "confirmed": 3472,
+          "nobody_could_write_s": 39.746798515319824,
+          "confirmed": 4098,
           "confirmed_lost": 0,
-          "ok": 3472,
+          "ok": 4098,
           "ok_lost": 0
         },
         "redis": {
-          "nobody_could_write_s": 10.287046909332275,
-          "confirmed": 4627,
+          "nobody_could_write_s": 10.315820693969727,
+          "confirmed": 5383,
           "confirmed_lost": 0,
-          "ok": 4630,
-          "ok_lost": 3
-        }
-      },
-      {
-        "postgresql": {
-          "nobody_could_write_s": 44.45133662223816,
-          "confirmed": 3139,
-          "confirmed_lost": 0,
-          "ok": 3139,
-          "ok_lost": 0
-        },
-        "redis": {
-          "nobody_could_write_s": 22.353017568588257,
-          "confirmed": 4070,
-          "confirmed_lost": 0,
-          "ok": 4073,
-          "ok_lost": 3
+          "ok": 5386,
+          "ok_lost": 2
         }
       }
     ],
     "two-down": [
       {
         "postgresql": {
-          "nobody_could_write_s": 91.89334559440613,
-          "confirmed": 1363,
+          "nobody_could_write_s": 91.4855170249939,
+          "confirmed": 1140,
           "confirmed_lost": 0,
-          "ok": 1363,
+          "ok": 1140,
           "ok_lost": 0
         },
         "redis": {
-          "nobody_could_write_s": 99.85774111747742,
-          "confirmed": 936,
+          "nobody_could_write_s": 95.84487652778625,
+          "confirmed": 910,
           "confirmed_lost": 0,
-          "ok": 936,
+          "ok": 910,
           "ok_lost": 0
         }
       },
       {
         "postgresql": {
-          "nobody_could_write_s": 87.5616066455841,
-          "confirmed": 1277,
+          "nobody_could_write_s": 91.8261468410492,
+          "confirmed": 1189,
           "confirmed_lost": 0,
-          "ok": 1277,
+          "ok": 1189,
           "ok_lost": 0
         },
         "redis": {
-          "nobody_could_write_s": 95.56545877456665,
-          "confirmed": 945,
+          "nobody_could_write_s": 96.65024995803833,
+          "confirmed": 925,
           "confirmed_lost": 0,
-          "ok": 945,
+          "ok": 925,
           "ok_lost": 0
         }
       },
       {
         "postgresql": {
-          "nobody_could_write_s": 89.87280249595642,
-          "confirmed": 1295,
+          "nobody_could_write_s": 96.63123750686646,
+          "confirmed": 1108,
           "confirmed_lost": 0,
-          "ok": 1295,
+          "ok": 1108,
           "ok_lost": 0
         },
         "redis": {
-          "nobody_could_write_s": 96.07162642478943,
-          "confirmed": 949,
+          "nobody_could_write_s": 100.3100574016571,
+          "confirmed": 941,
           "confirmed_lost": 0,
-          "ok": 949,
+          "ok": 941,
           "ok_lost": 0
         }
       }
@@ -505,49 +505,49 @@
     "blackout": [
       {
         "postgresql": {
-          "nobody_could_write_s": 40.45927977561951,
-          "confirmed": 819,
+          "nobody_could_write_s": 46.06378197669983,
+          "confirmed": 901,
           "confirmed_lost": 0,
-          "ok": 819,
+          "ok": 901,
           "ok_lost": 0
         },
         "redis": {
-          "nobody_could_write_s": 38.12344765663147,
-          "confirmed": 870,
+          "nobody_could_write_s": 42.62487244606018,
+          "confirmed": 1013,
           "confirmed_lost": 0,
-          "ok": 870,
+          "ok": 1013,
           "ok_lost": 0
         }
       },
       {
         "postgresql": {
-          "nobody_could_write_s": 41.1683464050293,
-          "confirmed": 927,
+          "nobody_could_write_s": 45.63603615760803,
+          "confirmed": 866,
           "confirmed_lost": 0,
-          "ok": 927,
+          "ok": 866,
           "ok_lost": 0
         },
         "redis": {
-          "nobody_could_write_s": 40.234639406204224,
-          "confirmed": 974,
+          "nobody_could_write_s": 44.56817007064819,
+          "confirmed": 881,
           "confirmed_lost": 0,
-          "ok": 974,
+          "ok": 881,
           "ok_lost": 0
         }
       },
       {
         "postgresql": {
-          "nobody_could_write_s": 43.63411355018616,
-          "confirmed": 918,
+          "nobody_could_write_s": 46.52247595787048,
+          "confirmed": 977,
           "confirmed_lost": 0,
-          "ok": 918,
+          "ok": 977,
           "ok_lost": 0
         },
         "redis": {
-          "nobody_could_write_s": 40.37371301651001,
-          "confirmed": 1077,
+          "nobody_could_write_s": 42.79902386665344,
+          "confirmed": 1140,
           "confirmed_lost": 0,
-          "ok": 1077,
+          "ok": 1140,
           "ok_lost": 0
         }
       }
@@ -555,15 +555,15 @@
     "data-deleted": [
       {
         "postgresql": {
-          "back_after_s": 113.17830300331116,
-          "confirmed": 1164,
+          "back_after_s": 118.11545467376709,
+          "confirmed": 1095,
           "confirmed_lost": 0,
           "missing_s": 0,
           "may_miss_s": 0
         },
         "redis": {
-          "back_after_s": 20.73465871810913,
-          "confirmed": 1177,
+          "back_after_s": 31.071407318115234,
+          "confirmed": 1132,
           "confirmed_lost": 0,
           "missing_s": 0,
           "may_miss_s": 0
@@ -571,15 +571,15 @@
       },
       {
         "postgresql": {
-          "back_after_s": 117.43964457511902,
-          "confirmed": 1152,
+          "back_after_s": 110.33230662345886,
+          "confirmed": 1104,
           "confirmed_lost": 0,
           "missing_s": 0,
           "may_miss_s": 0
         },
         "redis": {
-          "back_after_s": 19.930227041244507,
-          "confirmed": 1161,
+          "back_after_s": 22.55161952972412,
+          "confirmed": 1131,
           "confirmed_lost": 0,
           "missing_s": 0,
           "may_miss_s": 0
@@ -587,15 +587,15 @@
       },
       {
         "postgresql": {
-          "back_after_s": 117.13222622871399,
-          "confirmed": 1136,
+          "back_after_s": 110.30057835578918,
+          "confirmed": 1087,
           "confirmed_lost": 0,
           "missing_s": 0,
           "may_miss_s": 0
         },
         "redis": {
-          "back_after_s": 20.1856689453125,
-          "confirmed": 1154,
+          "back_after_s": 23.576682806015015,
+          "confirmed": 1104,
           "confirmed_lost": 0,
           "missing_s": 0,
           "may_miss_s": 0
@@ -605,49 +605,49 @@
     "all-servers-lost": [
       {
         "postgresql": {
-          "back_after_s": 184.50790929794312,
-          "confirmed": 5946,
-          "confirmed_lost": 3210,
-          "missing_s": 56.09743094444275,
-          "may_miss_s": 70.0
-        },
-        "redis": {
-          "back_after_s": 184.57516622543335,
-          "confirmed": 6064,
-          "confirmed_lost": 162,
-          "missing_s": 3.336107015609741,
-          "may_miss_s": 15.0
-        }
-      },
-      {
-        "postgresql": {
-          "back_after_s": 184.046128988266,
-          "confirmed": 5853,
+          "back_after_s": 220.43780851364136,
+          "confirmed": 5154,
           "confirmed_lost": 3204,
-          "missing_s": 56.090882778167725,
+          "missing_s": 56.445913314819336,
           "may_miss_s": 70.0
         },
         "redis": {
-          "back_after_s": 183.94666934013367,
-          "confirmed": 5977,
-          "confirmed_lost": 97,
-          "missing_s": 2.207509756088257,
+          "back_after_s": 220.53357100486755,
+          "confirmed": 5249,
+          "confirmed_lost": 186,
+          "missing_s": 3.6694552898406982,
           "may_miss_s": 15.0
         }
       },
       {
         "postgresql": {
-          "back_after_s": 187.2777602672577,
-          "confirmed": 4776,
-          "confirmed_lost": 3219,
-          "missing_s": 56.61619734764099,
+          "back_after_s": 203.5995979309082,
+          "confirmed": 5781,
+          "confirmed_lost": 3177,
+          "missing_s": 55.97182488441467,
           "may_miss_s": 70.0
         },
         "redis": {
-          "back_after_s": 187.3735945224762,
-          "confirmed": 4893,
-          "confirmed_lost": 183,
-          "missing_s": 3.7510898113250732,
+          "back_after_s": 203.5476520061493,
+          "confirmed": 5891,
+          "confirmed_lost": 57,
+          "missing_s": 1.4174885749816895,
+          "may_miss_s": 15.0
+        }
+      },
+      {
+        "postgresql": {
+          "back_after_s": 191.76763010025024,
+          "confirmed": 5772,
+          "confirmed_lost": 3210,
+          "missing_s": 56.74428367614746,
+          "may_miss_s": 70.0
+        },
+        "redis": {
+          "back_after_s": 191.95962500572205,
+          "confirmed": 5906,
+          "confirmed_lost": 165,
+          "missing_s": 3.3873934745788574,
           "may_miss_s": 15.0
         }
       }

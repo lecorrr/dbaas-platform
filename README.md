@@ -21,19 +21,19 @@ and `WAIT 1` in Redis. `make drill NAME=server-dies` does it again on your compu
 <!-- faults -->
 | Drill | What happens | Nobody could write: PostgreSQL | Redis | Confirmed writes lost |
 | --- | --- | --- | --- | --- |
-| `planned-move` | Both primaries move to another server while people work | 8.6 s | 4.2 s | 0 of 10,184 |
-| `primary-dies` | The main process of both primaries is killed | 18.2 s | 7.7 s | 0 of 9,942 |
-| `much-at-once` | A customer loads 600 MB into PostgreSQL within seconds, and then both primaries are killed | 19.8 s | 7.6 s | 0 of 17,818 |
-| `primary-hangs` | Both primaries hang: their processes are there and answer nobody | 35.7 s | 8.5 s | 0 of 12,736 |
-| `disk-lost` | Both primaries lose their disk with everything on it | 19.4 s | 8.0 s | 0 of 14,969 |
-| `second-site-hangs` | The second site hangs, and at the same moment both primaries move to another server | 19.2 s | 3.9 s | 0 of 20,965 |
-| `server-dies` | The server with both primaries loses its power | 44.3 s | 18.4 s | 0 of 10,707 |
-| `server-hangs` | The server with both primaries stands still, and later goes on as if nothing had happened | 61.0 s | 20.4 s | 0 of 18,084 |
-| `server-cut-off` | The server with both primaries loses the network to the others | 44.5 s | 22.4 s | 0 of 22,968 |
-| `two-down` | Two servers, one of them with both primaries, lose their power for a minute. The last one waits | 91.9 s | 99.9 s | 0 of 6,765 |
-| `blackout` | All three servers lose their power at the same moment, and get it back five seconds later | 43.6 s | 40.4 s | 0 of 5,585 |
+| `planned-move` | Both primaries move to another server while people work | 10.5 s | 4.3 s | 0 of 12,070 |
+| `primary-dies` | The main process of both primaries is killed | 20.1 s | 7.8 s | 0 of 8,506 |
+| `much-at-once` | A customer loads 600 MB into PostgreSQL within seconds, and then both primaries are killed | 19.9 s | 8.2 s | 0 of 17,966 |
+| `primary-hangs` | Both primaries hang: their processes are there and answer nobody | 30.0 s | 8.4 s | 0 of 10,305 |
+| `disk-lost` | Both primaries lose their disk with everything on it | 19.8 s | 7.8 s | 0 of 15,941 |
+| `second-site-hangs` | The second site hangs, and at the same moment both primaries move to another server | 20.1 s | 4.2 s | 0 of 18,029 |
+| `server-dies` | The server with both primaries loses its power | 43.2 s | 12.5 s | 0 of 11,485 |
+| `server-hangs` | The server with both primaries stands still, and later goes on as if nothing had happened | 59.9 s | 14.4 s | 0 of 18,950 |
+| `server-cut-off` | The server with both primaries loses the network to the others | 43.8 s | 12.4 s | 0 of 19,049 |
+| `two-down` | Two servers, one of them with both primaries, lose their power for a minute. The last one waits | 96.6 s | 100.3 s | 0 of 6,213 |
+| `blackout` | All three servers lose their power at the same moment, and get it back five seconds later | 46.5 s | 44.6 s | 0 of 5,778 |
 
-The longest of 3 runs each, measured on 2026-12-30 with 4 threads and 16 GiB of memory.
+The longest of 3 runs each, measured on 2026-12-31 with 4 threads and 16 GiB of memory.
 <!-- end -->
 
 [Who decides, where the seconds go, and which settings are not the default](docs/failover.md). Some of these zeros were
@@ -48,10 +48,10 @@ afterwards what a backup has brought back.
 <!-- losses -->
 | Drill | What happens | Back after: PostgreSQL | Redis | Missing: PostgreSQL | Redis |
 | --- | --- | --- | --- | --- | --- |
-| `data-deleted` | Somebody deletes a table and thousands of keys by mistake, and both databases are ordered as they were a second before | 117 s | 21 s | nothing | nothing |
-| `all-servers-lost` | All three servers are lost with their disks, and three new ones get what the second site has | 187 s | 187 s | the last 57 s | the last 4 s |
+| `data-deleted` | Somebody deletes a table and thousands of keys by mistake, and both databases are ordered as they were a second before | 118 s | 31 s | nothing | nothing |
+| `all-servers-lost` | All three servers are lost with their disks, and three new ones get what the second site has | 220 s | 221 s | the last 57 s | the last 4 s |
 
-The longest of 3 runs each, measured on 2026-12-30 with 4 threads and 16 GiB of memory.
+The longest of 3 runs each, measured on 2026-12-31 with 4 threads and 16 GiB of memory.
 <!-- end -->
 
 [What goes there and when, whether it is any good, who could destroy it, and what to do on a bad day](docs/backups.md).
