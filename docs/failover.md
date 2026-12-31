@@ -96,31 +96,34 @@ CloudNativePG that was at work. The drills arrange that on purpose, because it i
 
 | PostgreSQL | The process dies | The machine dies |
 | --- | --- | --- |
-| Others take over what watched the servers and databases | | 10.3 s |
-| The primary counts as gone | 2.3 s | 14.4 s |
-| Its lease runs out | 8.3 s | 8.2 s |
-| The replica becomes the primary | 0.6 s | 0.7 s |
-| The address leads to it | 3.8 s | 4.4 s |
-| A second server follows, and commits are confirmed again | 2.1 s | 2.1 s |
-| **Together** | **17.0 s** | **40.1 s** |
+| Others take over what watched the servers and databases | | 12.0 s |
+| The primary counts as gone | 2.3 s | 13.6 s |
+| Its lease runs out | 8.3 s | 8.3 s |
+| The replica becomes the primary | 0.6 s | 1.9 s |
+| The address leads to it | 3.8 s | 4.3 s |
+| A second server follows, and commits are confirmed again | 2.1 s | 2.3 s |
+| **Together** | **17.0 s** | **42.4 s** |
 
 If the process has not ended before in the last ten minutes, Kubernetes starts it again at once. Then it is back before
 its lease has run out, and nobody takes over: 5.3 s. After that Kubernetes waits for ten seconds before it does so.
 
 | Redis | The process dies | The machine dies |
 | --- | --- | --- |
-| Two sentinels agree that it is gone | 5.2 s | 5.2 s |
-| The replica becomes the primary, and the others know it | 1.2 s | 2.2 s |
+| Two sentinels agree that it is gone | 5.2 s | 4.9 s |
+| The replica becomes the primary, and the others know it | 1.2 s | 2.1 s |
 | The operator has asked them and moved the label | 0.1 s | 0.4 s |
-| The address leads there, and the customers are connected | 1.0 s | 7.6 s |
-| **Together** | **7.5 s** | **15.4 s** |
+| The address leads there, and the customers are connected | 1.0 s | 5.0 s |
+| **Together** | **7.5 s** | **12.4 s** |
 
 The address is moved by the same part of Kubernetes that also watches the servers. When that dies together with the
 primary, the address waits until another one has taken over.
 
+All of this is work for the servers that are left, and here they share one computer. When it was busy with a second lab,
+PostgreSQL's 42 seconds became 50.
+
 ## Settings that are not the default
 
-With every default the machine's death took 68 s instead of 40. These are what changed it:
+With every default the machine's death took 68 s instead of 42. These are what changed it:
 
 | Setting | Default | Here | Where |
 | --- | --- | --- | --- |
@@ -139,7 +142,7 @@ With every default the machine's death took 68 s instead of 40. These are what c
 | Whoever asks the second site for a file of PostgreSQL's log turns back after | 60 s | 3 s | [`postgres.py`](../src/dbaas/core/postgres.py) |
 | CloudNativePG asks its plugin for backups | one for all servers | the one on its own server | [`kustomization.yaml`](../deploy/barman-cloud/kustomization.yaml) |
 | That plugin counts as hanging after | never | 15 s | [`kustomization.yaml`](../deploy/barman-cloud/kustomization.yaml) |
-| DNS servers | 1 | 3 | [`install.py`](../src/dbaas_lab/install.py) |
+| DNS servers | 1 | 3, and everybody asks the one on the same server | [`install.py`](../src/dbaas_lab/install.py) |
 | Who asks Kubernetes something asks | any server | its own | [`operator.yaml`](../deploy/platform/operator.yaml) |
 
 Shorter is not better for ever. The leases of Kubernetes have to outlast the election of a new etcd leader, or it

@@ -1,6 +1,7 @@
 """What the platform sees when something is wrong that Kubernetes calls healthy, and what the servers leave behind."""
 
 import json
+import time
 from typing import Any
 
 from dbaas.core.model import DATABASE_LABEL, PLANS
@@ -73,6 +74,24 @@ def test_kubernetes_has_read_our_settings_on_every_server() -> None:
         assert settings["crashLoopBackOff"] == {"maxContainerRestartPeriod": "10s"}
         assert settings["imageGCHighThresholdPercent"] == 100
         assert settings["evictionHard"] == {"imagefs.available": "0%", "nodefs.available": "0%"}
+
+
+def test_names_are_found_without_the_other_servers() -> None:
+    """One of them may be dead, and nobody knows it yet. Whoever asks its DNS server may never hear the name."""
+    pod, server = min(roles.servers_of("carts").items())
+    dns = servers.read("pods", "--namespace=kube-system", "--selector=k8s-app=kube-dns")["items"]
+    others = ",".join(each["status"]["podIP"] for each in dns if each["spec"]["nodeName"] != server)
+    questions = (f"--destination={others}", "--protocol=udp", "--destination-port=53", "--jump=DROP")
+    # Not in the usual table. There Kubernetes keeps putting its own rules first, and they let everything through.
+    servers.on(server, "iptables", "--table=mangle", "--insert=FORWARD", *questions)
+    try:
+        started = time.monotonic()
+        twenty_times = "for each in $(seq 20); do getent hosts carts-rw || exit 1; done"
+        found = servers.kubectl("exec", pod, f"--namespace={SHOP}", "--container=redis", "--", "sh", "-c", twenty_times)
+        assert len(found.splitlines()) == 20
+        assert time.monotonic() - started < 2
+    finally:
+        servers.on(server, "iptables", "--table=mangle", "--delete=FORWARD", *questions)
 
 
 def test_every_volume_of_a_server_has_a_name() -> None:

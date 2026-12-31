@@ -83,6 +83,7 @@ drill, and for the checks of their backups.
 | All servers, and all come back | Nobody can write until they are up again | Every server asks the others who was the primary | Nothing |
 | All servers, and the one with the Redis primary stays away | That Redis is `Unavailable` | PostgreSQL goes on with two servers | [Decide which Redis has more](docs/failover.md#when-somebody-has-to-decide) |
 | All servers with their disks | Everything is gone | `make up` refuses to put empty ones in their place | [`make rebuild`](docs/backups.md#all-servers-are-gone) brings everything back from the second site |
+| A DNS server hangs | Programs on the same server find no name for 6 seconds. Whoever is connected notices nothing | Kubernetes asks it every 2 seconds. When three answers are missing, the other DNS servers answer in its place | Nothing |
 | One operator, or the CloudNativePG at work | Nothing | The other operator works already. The other CloudNativePG takes over after 8 seconds | Nothing |
 | Both operators | Nothing, until a Redis primary dies: the sentinels choose another one, but the address stays | Kubernetes starts them again | See why they died |
 | The program for the backups | Nothing. The databases go on sending without it | Kubernetes starts it again. It checks once more what it was at | Nothing |

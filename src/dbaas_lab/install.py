@@ -114,8 +114,15 @@ def _check_disk(folder: str) -> None:
 
 
 def _run_dns_everywhere() -> None:
-    """K3s starts one DNS server. If its computer dies, no customer finds any database for five minutes."""
-    servers.kubectl("scale", "deployment/coredns", "--namespace=kube-system", f"--replicas={len(servers.NAMES)}")
+    """K3s starts one DNS server. If its computer dies, no customer finds any database for five minutes.
+
+    With three of them, everybody asks the one on the same server, and the others only while that one is not ready. By
+    default every third question goes to a dead one until Kubernetes gives it up, and most programs ask that one again.
+    """
+    where = "--namespace=kube-system"
+    servers.kubectl("scale", "deployment/coredns", where, f"--replicas={len(servers.NAMES)}")
+    nearest = json.dumps({"spec": {"trafficDistribution": "PreferSameNode"}})
+    servers.kubectl("patch", "service", "kube-dns", where, "--type=merge", f"--patch={nearest}")
     _wait_for("kube-system", "coredns")
 
 

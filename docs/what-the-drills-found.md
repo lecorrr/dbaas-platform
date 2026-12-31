@@ -221,6 +221,27 @@ It was running, its port took every connection, and so Kubernetes called it heal
 answer, and did nothing else for any database. Now Kubernetes asks it something that it has to answer, and starts it
 again after 15 seconds of silence. *After that: 23 seconds.*
 
+## Asking the dead one again
+
+*`server-dies`, PostgreSQL: 52.8 s on another computer, where 45.6 had been the longest here. After that it took 45 to
+51 s here, too, five times in a row.*
+
+There is a DNS server on every server, so that the loss of one does not take the names away. But a question went to any
+of the three, and also to a dead one, until Kubernetes had given that up after 24 seconds. Whoever gets no answer asks
+again, and the kernel sends that to the same place, because to it that is still the same conversation. So of 60 programs
+that looked up a database in those seconds, 35 did not find it, and most of these were told that there is no such name.
+
+The CloudNativePG that takes over asks as well. It looks for its plugin for backups before it does anything, gives up
+after five seconds, which is what one lost question takes, and begins again. When the dead server was out of the way at
+last, it could be in the middle of that. And customers of a Redis had a new primary after 8 seconds, but some of them
+did not find it for 24.
+
+It had been like that from the beginning, and three runs of each drill were too few to show it.
+
+Now everybody asks the DNS server on the same server, and the others only when Kubernetes knows that this one does not
+answer. If it hangs, that takes six seconds. *After that: all 60 found it at once. PostgreSQL was away for 38 to 46
+seconds and Redis for 10 to 15, in eighteen runs, three of them without the internet.*
+
 ## The pause that grew
 
 *`primary-hangs`, PostgreSQL: customers had been writing again for long, and after three minutes the old primary was
