@@ -5,31 +5,50 @@ import os
 from collections.abc import Collection, Mapping, Sequence
 from dataclasses import asdict
 from datetime import UTC, datetime
+from importlib.metadata import version
 from typing import Any
 
 from dbaas_lab.drills import DRILLS, drill
 from dbaas_lab.faults import FAULTS
 from dbaas_lab.losses import LOSSES
-from dbaas_lab.shell import ROOT, LabError, run
+from dbaas_lab.servers import STATE
+from dbaas_lab.shell import ROOT, LabError, keep, run
 from dbaas_lab.verdict import in_words
 
 FILE = ROOT / "measurements.json"
 README = ROOT / "README.md"
+UNFINISHED = STATE / "measurements.json"
 _END = "<!-- end -->"
 _ENGINES = ("postgresql", "redis")
 
 
 def measure(times: int) -> None:
-    """All drills, several times. The computer should have nothing else to do meanwhile."""
-    runs = {name: [_as_json(name) for _ in range(times)] for name in DRILLS}
+    """All drills, several times. The computer should have nothing else to do meanwhile.
+
+    That takes more than an hour. If something interrupts it, the same command goes on after the last finished drill.
+    """
     memory_gib = int(run(["docker", "info", "--format", "{{.MemTotal}}"])) / 1024**3
-    measured = {
-        "date": datetime.now(UTC).date().isoformat(),
-        "computer": f"{os.process_cpu_count()} threads and {memory_gib:.0f} GiB of memory",
-        "runs": runs,
-    }
+    computer = f"{os.process_cpu_count()} threads and {memory_gib:.0f} GiB of memory"
+    same = {"version": version("dbaas-platform"), "computer": computer, "times": times}
+    runs = _finished_before(same)
+    for name in DRILLS:
+        while len(runs[name]) < times:
+            runs[name].append(_as_json(name))
+            keep(UNFINISHED, json.dumps(same | {"runs": runs}))
+    measured = {"date": datetime.now(UTC).date().isoformat(), "computer": computer, "runs": runs}
     FILE.write_text(json.dumps(measured, indent=2) + "\n")
     README.write_text(filled(README.read_text(), measured))
+    UNFINISHED.unlink()
+
+
+def _finished_before(same: Mapping[str, Any]) -> dict[str, list[Any]]:
+    """What is left of an interrupted measurement. It counts if that was of the same version on the same computer."""
+    before = json.loads(UNFINISHED.read_text()) if UNFINISHED.exists() else {}
+    runs: dict[str, list[Any]] = {name: [] for name in DRILLS} | before.pop("runs", {})
+    if before != same:
+        return {name: [] for name in DRILLS}
+    print(f"goes on after {sum(map(len, runs.values()))} finished drills, which are in {UNFINISHED}\n", flush=True)
+    return runs
 
 
 def _as_json(name: str) -> dict[str, Any]:

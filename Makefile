@@ -15,7 +15,7 @@ help:
 	@echo "status              one look at everything"
 	@echo "drill               the list of drills"
 	@echo "drill NAME=...      break something while customers write, and count what is lost"
-	@echo "measure TIMES=3     all drills several times, and a new table in the README"
+	@echo "measure TIMES=3     all drills several times, and new tables in the README; after a power cut it goes on"
 	@echo "rebuild             after all servers are lost: everything again, from the second site"
 	@echo "stop                stop everything, which gives the memory back; the databases stay"
 	@echo "purge               delete everything: servers, databases, images, keys"

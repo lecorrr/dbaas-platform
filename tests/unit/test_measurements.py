@@ -55,28 +55,70 @@ def test_the_table_of_losses_shows_the_longest_restore_and_the_most_that_was_mis
     assert lines[3:] == ["", WHERE]
 
 
-def test_whoever_measures_sees_each_result_at_once(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
-) -> None:
-    """All of them take most of an hour, and the power may go before the end."""
-    said: list[str] = []
+class PowerCut(BaseException):
+    """Not an Exception, so nobody takes it for a drill that has failed."""
 
-    def drill(_: str) -> dict[str, Verdict]:
-        said.append(capsys.readouterr().out)
-        shown = Verdict(len(said), confirmed=1000, confirmed_lost=0, ok=1000, ok_lost=0)
+
+class Lab:
+    """One drill, and every time customers wait a second longer. The power goes during one of them."""
+
+    def __init__(self) -> None:
+        self.drills, self.power_goes_in = 0, 0
+
+    def drill(self, _: str) -> dict[str, Verdict]:
+        self.drills += 1
+        if self.drills == self.power_goes_in:
+            raise PowerCut
+        shown = Verdict(self.drills, confirmed=1000, confirmed_lost=0, ok=1000, ok_lost=0)
         return {"postgresql": shown, "redis": shown}
 
+
+@pytest.fixture
+def lab(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Lab:
+    lab = Lab()
     page = tmp_path / "README.md"
     page.write_text(EMPTY)
     monkeypatch.setattr(measurements, "DRILLS", {"primary-dies": DRILLS["primary-dies"]})
-    monkeypatch.setattr(measurements, "drill", drill)
+    monkeypatch.setattr(measurements, "drill", lab.drill)
     monkeypatch.setattr(measurements, "run", lambda _: str(30 * 1024**3))
     monkeypatch.setattr(measurements, "README", page)
     monkeypatch.setattr(measurements, "FILE", tmp_path / "measurements.json")
+    monkeypatch.setattr(measurements, "UNFINISHED", tmp_path / "unfinished.json")
+    return lab
+
+
+def test_the_longest_of_all_runs_is_in_the_readme(lab: Lab) -> None:
     measurements.measure(2)
-    assert "nobody could write for 1.0 s" in said[1]
-    assert "| 2.0 s | 2.0 s | 0 of 4,000 |" in page.read_text()
-    assert filled(page.read_text(), json.loads(measurements.FILE.read_text())) == page.read_text()
+    page = measurements.README.read_text()
+    assert lab.drills == 2
+    assert "| 2.0 s | 2.0 s | 0 of 4,000 |" in page
+    assert filled(page, json.loads(measurements.FILE.read_text())) == page
+
+
+def test_after_a_power_cut_the_measurement_goes_on(lab: Lab, capsys: pytest.CaptureFixture[str]) -> None:
+    """All drills take more than an hour, and whoever measures sees each result at once."""
+    lab.power_goes_in = 3
+    with pytest.raises(PowerCut):
+        measurements.measure(4)
+    assert "nobody could write for 2.0 s" in capsys.readouterr().out
+    assert measurements.README.read_text() == EMPTY
+    measurements.measure(4)
+    assert "goes on after 2 finished drills" in capsys.readouterr().out
+    assert lab.drills == 5
+    assert "The longest of 4 runs each" in measurements.README.read_text()
+    measurements.measure(4)
+    assert lab.drills == 9
+
+
+@pytest.mark.parametrize("other", [{"version": "0.0.9"}, {"computer": "2 threads and 4 GiB of memory"}, {"times": 5}])
+def test_what_was_measured_of_something_else_does_not_count(lab: Lab, other: dict[str, Any]) -> None:
+    lab.power_goes_in = 3
+    with pytest.raises(PowerCut):
+        measurements.measure(4)
+    before = json.loads(measurements.UNFINISHED.read_text())
+    measurements.UNFINISHED.write_text(json.dumps(before | other))
+    measurements.measure(4)
+    assert lab.drills == 3 + 4
 
 
 def test_new_tables_take_the_place_of_the_old_ones() -> None:
