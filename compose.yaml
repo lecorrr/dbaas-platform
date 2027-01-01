@@ -6,7 +6,7 @@
 name: dbaas-platform
 
 x-server: &server
-  image: rancher/k3s:v1.34.13-k3s1@sha256:fb940fd33b04fe6894e5c09ca1d976e25a5eb378e2ee49144401d660dd1d306f
+  image: rancher/k3s:v1.37.4-k3s1@sha256:df13d70f3ae9f8b4fc60516ef6c78d6f7da7367e41016611ed9a7f2e9b804f9a
   # A server runs containers itself.
   privileged: true
   entrypoint: [/bin/sh, /lab/server.sh]
